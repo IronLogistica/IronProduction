@@ -74,3 +74,27 @@ class TestLavorazione(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestEtichetta(TestLavorazione):
+    def test_etichetta_con_cliente_codici_e_qr_masterwork(self):
+        c = self._app(9)
+        c.application.config['MASTERWORK_URL'] = 'https://mw.example.it/'
+        with c.application.app_context():
+            from blueprints.conto_lavoro.models import ClOrdineRiga
+            rid = ClOrdineRiga.query.filter_by(articolo_id=self.art['STELLA-DX']).one().id
+        r = c.get(f'/conto-lavoro/etichetta/{rid}?interno=ES1-DX')
+        self.assertEqual(r.status_code, 200)
+        t = r.get_data(as_text=True)
+        for atteso in ('Enoagricola Rossi Srl', 'STELLA-DX', 'ES1-DX', '368/IS', '<svg', 'Quantità'):
+            self.assertIn(atteso, t)
+        self.assertNotIn('MASTERWORK_URL non', t)
+        self.assertEqual(c.get('/conto-lavoro/etichetta/99999').status_code, 404)
+
+    def test_etichetta_senza_codice_interno_avvisa(self):
+        c = self._app(9)
+        with c.application.app_context():
+            from blueprints.conto_lavoro.models import ClOrdineRiga
+            rid = ClOrdineRiga.query.first().id
+        t = c.get(f'/conto-lavoro/etichetta/{rid}').get_data(as_text=True)
+        self.assertIn('Codice interno MasterWork non disponibile', t)

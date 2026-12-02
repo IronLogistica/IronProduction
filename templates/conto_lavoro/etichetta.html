@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<title>Etichetta conto lavoro — {{ codice }}</title>
+<style>
+  @page { size: A4 portrait; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, sans-serif; margin: 0; padding: 12px; color: #000; }
+  .titolo { font-size: 22px; font-weight: 800; text-align: center; border: 2px solid #000; padding: 10px; margin-bottom: 10px; letter-spacing: .5px; }
+  .campo { border: 2px solid #000; padding: 9px 12px; margin-bottom: 10px; }
+  .campo-label { font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 4px; }
+  .campo-nero { background: #000; color: #fff; }
+  .campo-nero .campo-label { color: #fff; }
+  .cliente-valore { font-size: 40px; font-weight: 900; line-height: 1.1; overflow-wrap: anywhere; }
+  .codice-valore { font-size: 54px; font-weight: 900; line-height: 1.05; overflow-wrap: anywhere; }
+  .interno-valore { font-size: 54px; font-weight: 900; line-height: 1.05; overflow-wrap: anywhere; }
+  .descrizione-valore { font-size: 28px; font-weight: 800; line-height: 1.2; min-height: 36px; overflow-wrap: anywhere; }
+  .due-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .rif-valore { font-size: 22px; font-weight: 800; min-height: 26px; overflow-wrap: anywhere; }
+  .riga-qr { display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-bottom: 10px; }
+  .quantita-campo { border: 4px solid #000; padding: 12px 16px; min-height: 240px; display: flex; flex-direction: column; justify-content: space-between; }
+  .quantita-rif { font-size: 20px; font-weight: 800; }
+  .quantita-linea { border-bottom: 3px solid #000; height: 90px; }
+  .qr-box { border: 2px solid #000; padding: 10px; display: flex; gap: 12px; align-items: flex-start; }
+  .qr-uno { text-align: center; }
+  .qr-uno svg { width: 210px; height: 210px; display: block; }
+  .qr-cod { font-size: 18px; font-weight: 900; margin-top: 4px; }
+  .qr-istr { font-size: 11px; font-weight: 700; text-transform: uppercase; text-align: center; margin-top: 6px; max-width: 230px; }
+  .logo { font-size: 30px; font-weight: 900; letter-spacing: 1px; text-align: right; }
+  .logo-rev { font-size: 9px; color: #555; text-align: right; }
+  .footer-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+  .footer-campo { border: 2px solid #000; padding: 9px; min-height: 58px; }
+  .footer-valore { margin-top: 6px; font-size: 20px; font-weight: 800; }
+  .avviso { border: 2px dashed #b00; color: #b00; padding: 8px; font-weight: 700; margin-bottom: 10px; }
+  .barra-azioni { display: flex; gap: 10px; align-items: center; margin: 0 0 14px; }
+  .btn-stampa { flex: 1; padding: 12px; font-size: 16px; font-weight: 700; background: #1e6fa5; color: #fff; border: none; border-radius: 8px; cursor: pointer; }
+  @media print {
+    .barra-azioni, .avviso { display: none; }
+    body { padding: 0; }
+    * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  }
+</style>
+</head>
+<body>
+<div class="barra-azioni">
+  <button class="btn-stampa" onclick="window.print()">🖨️ Stampa / Salva PDF</button>
+</div>
+{% if senza_url and qr %}<div class="avviso">⚠️ MASTERWORK_URL non è impostato: il QR contiene solo il codice interno, non il link all'app dipendente.</div>{% endif %}
+{% if not qr %}<div class="avviso">⚠️ Codice interno MasterWork non disponibile: l'etichetta esce senza QR. Riapri il codice dal LIVE quando MasterWork risponde.</div>{% endif %}
+
+<div class="titolo">ETICHETTA CONTO LAVORO</div>
+
+<div class="campo">
+  <div class="campo-label">Cliente</div>
+  <div class="cliente-valore">{{ cliente or '—' }}</div>
+</div>
+
+<div class="campo campo-nero">
+  <div class="campo-label">Codice cliente</div>
+  <div class="codice-valore">{{ codice or '—' }}</div>
+</div>
+
+<div class="campo">
+  <div class="campo-label">Codice nostro (interno)</div>
+  <div class="interno-valore">{{ qr|map(attribute='codice')|join(' · ') if qr else '—' }}</div>
+</div>
+
+<div class="campo">
+  <div class="campo-label">Descrizione</div>
+  <div class="descrizione-valore">{{ riga.descrizione or '—' }}</div>
+</div>
+
+<div class="riga-qr">
+  <div class="quantita-campo">
+    <div>
+      <div class="campo-label">Quantità</div>
+      <div class="quantita-rif">Ordinata: {{ '%g'|format(quantita_ordinata) }}</div>
+    </div>
+    <div class="quantita-linea"></div>
+  </div>
+  {% if qr %}
+  <div class="qr-box">
+    {% for q in qr %}
+    <div class="qr-uno">{{ q.svg|safe }}<div class="qr-cod">{{ q.codice }}</div></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% if qr %}<div class="qr-istr" style="max-width:none;text-align:left">Inquadra il QR con l'app dipendente MasterWork per avviare il lavoro</div>{% endif %}
+
+<div class="due-col" style="margin-top:10px">
+  <div class="campo">
+    <div class="campo-label">Ordine cliente</div>
+    <div class="rif-valore">{{ ordine.numero_ordine or '' }}</div>
+  </div>
+  <div class="campo">
+    <div class="campo-label">Rif. cliente</div>
+    <div class="rif-valore">{{ ordine.rif_cliente or '' }}</div>
+  </div>
+</div>
+
+<div class="footer-row">
+  <div class="footer-campo"><div class="campo-label">Operatore</div></div>
+  <div class="footer-campo">
+    <div class="campo-label">Data di stampa</div>
+    <div class="footer-valore" id="dataStampa"></div>
+  </div>
+</div>
+<div class="logo" style="margin-top:8px">IRON</div>
+<div class="logo-rev">Conto lavoro Rev.1 - 12/2026</div>
+
+<script>
+  const agg = () => { document.getElementById('dataStampa').textContent = new Date().toLocaleDateString('it-IT'); };
+  agg(); window.addEventListener('beforeprint', agg);
+</script>
+</body>
+</html>

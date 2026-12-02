@@ -269,7 +269,7 @@ def pagina_magazzino():
 # ?capo=1 e il suo browser non viene bloccato.
 COOKIE_TOTEM = 'ip_postazione_live'
 _TOTEM_GET = ('/conto-lavoro/live', '/conto-lavoro/api/live', '/conto-lavoro/api/anomalie-risolte',
-              '/conto-lavoro/api/anomalie-angelo', '/api/masterwork/foto/', '/api/masterwork/tempi-standard/',
+              '/conto-lavoro/api/anomalie-angelo', '/conto-lavoro/etichetta/', '/api/masterwork/foto/', '/api/masterwork/tempi-standard/',
               '/favicon.ico', '/static/')
 _TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie')
 
@@ -1784,6 +1784,34 @@ def api_articolo_lavorazione(aid):
            dopo={'codice': a.codice, 'tipo': tipo})
     db.session.commit()
     return jsonify(ok=True, tipo=tipo)
+
+
+def _qr_svg(testo):
+    import qrcode
+    import qrcode.image.svg
+    img = qrcode.make(testo, image_factory=qrcode.image.svg.SvgPathImage, box_size=10, border=1)
+    buf = io.BytesIO()
+    img.save(buf)
+    svg = buf.getvalue().decode('utf-8')
+    return svg[svg.find('<svg'):]
+
+
+@cl_bp.get('/etichetta/<int:riga_id>')
+def pagina_etichetta(riga_id):
+    """Etichetta da stampare per una riga d'ordine (stile scheda identificazione di MasterWork, piu' ricca):
+    cliente, codice del cliente, codice interno, casella quantita' da compilare a mano e QR che apre il codice
+    interno nell'app dipendente di MasterWork (/avvio_da_qr/<codice>). Il codice interno lo manda il LIVE
+    (?interno=PR31), gia' risolto da MasterWork: da qui non si interroga MasterWork."""
+    from urllib.parse import quote
+    riga = db.session.get(ClOrdineRiga, riga_id) or abort(404)
+    ordine = riga.ordine
+    interni = [i.strip() for i in (request.args.get('interno') or '').split(',') if i.strip()][:3]
+    url_mw = (current_app.config.get('MASTERWORK_URL') or '').rstrip('/')
+    qr = [{'codice': i, 'svg': _qr_svg(f'{url_mw}/avvio_da_qr/{quote(i, safe="")}' if url_mw else i)} for i in interni]
+    return render_template('conto_lavoro/etichetta.html', riga=riga, ordine=ordine,
+                           cliente=ordine.cliente.ragione_sociale if ordine.cliente else '',
+                           codice=riga.articolo.codice if riga.articolo else '', qr=qr,
+                           senza_url=not url_mw, quantita_ordinata=float(riga.quantita))
 
 
 @cl_bp.get('/api/live')

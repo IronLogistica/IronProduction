@@ -75,7 +75,8 @@
   .fase-riga{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#0f2237;border-radius:8px;padding:8px 10px}
   .fase-nome{font-size:12px;color:#eaf4ff;font-weight:700}
   .fase-desc{font-size:10px;color:#9fb8d0}
-  .fase-min{font-size:20px;font-weight:900;color:#7fd3ff;white-space:nowrap}
+  .fase-min{font-size:20px;font-weight:900;color:#7fd3ff;text-align:right;line-height:1.15}
+  .fase-min .pzgg{display:block;font-size:15px;color:#9be3b5}
   .fase-min small{font-size:10px;color:#9fb8d0;font-weight:600}
   .fase-totale{border:2px solid #1e6fa5;background:#0b1d33}
   .fase-totale .fase-min{color:#fff}
@@ -88,6 +89,8 @@
   .sezione-lavorazione{margin:6px 0 12px;padding:8px 14px;border-left:5px solid var(--accent);background:#0b1d33;border-radius:0 8px 8px 0;font-size:16px;font-weight:900;letter-spacing:.6px}
   .sezione-lavorazione.stelle{border-left-color:#e0a800}
   .sezione-lavorazione small{font-size:11px;font-weight:600;color:var(--text-dim);margin-left:8px}
+  a.popup-stampa{display:block;text-align:center;text-decoration:none;background:#1f8f55;margin-bottom:8px}
+  .popup-stampa + .popup-chiudi{margin-top:0}
   .vuoto{color:var(--text-dim);font-style:italic;padding:20px;text-align:center}
 </style>
 </head>
@@ -154,6 +157,7 @@ function apriPopup(i){
       <div class="popup-numero"><span>Q.tà prodotta</span><b>${r.quantita_prodotta}</b></div>
       <div class="popup-numero"><span>Q.tà consegnata</span><b>${r.quantita_evasa}</b></div>
       <div class="popup-numero saldo ${r.saldo_da_produrre <= 0 ? 'completo' : ''}"><span>Saldo</span><b>${r.saldo_da_produrre}</b></div>
+      <a class="popup-chiudi popup-stampa" href="/conto-lavoro/etichetta/${r.riga_id}${interno ? '?interno=' + encodeURIComponent(interno) : ''}" target="_blank" rel="noopener">🖨️ Stampa etichetta</a>
       <button class="popup-chiudi" onclick="chiudiPopup()">✕ Chiudi</button>
     </div>`;
   document.getElementById('popup').classList.add('aperto');
@@ -161,6 +165,9 @@ function apriPopup(i){
 }
 // Tempi standard fase per fase da MasterWork (anagrafica articoli, minuti/pezzo) — Mauri, 28/11/2026
 const fmtMin = m => (Math.round(m * 100) / 100).toLocaleString('it-IT');
+// Pezzi al giorno: giornata standard di 8 ore (480 min), come DEFAULT_ORE_GIORNO della produzione
+const MIN_GIORNO = 480;
+const fmtPzGg = m => m > 0 ? (Math.round(MIN_GIORNO / m * 10) / 10).toLocaleString('it-IT') : '—';
 const fmtOre = m => { const h = Math.floor(m / 60), mm = Math.round(m % 60); return h ? `${h} h ${String(mm).padStart(2,'0')}'` : `${mm}'`; };
 async function caricaTempi(r){
   const box = document.getElementById('popup-tempi');
@@ -177,11 +184,11 @@ async function caricaTempi(r){
     <div class="fase-riga">
       <div><div class="fase-nome">${esc(f.fase)}${piuCodici ? ` <span class="fase-desc">(${esc(f.codice_interno)})</span>` : ''}</div>
         ${f.descrizione_fase && f.descrizione_fase !== f.fase ? `<div class="fase-desc">${esc(f.descrizione_fase)}</div>` : ''}</div>
-      <div class="fase-min">${fmtMin(f.minuti)} <small>min/pz</small></div>
+      <div class="fase-min">${fmtMin(f.minuti)} <small>min/pz</small><span class="pzgg">${fmtPzGg(f.minuti)} <small>pz/gg</small></span></div>
     </div>`).join('') + `
     <div class="fase-riga fase-totale">
       <div class="fase-nome">TOTALE per pezzo</div>
-      <div class="fase-min">${fmtMin(d.totale_minuti)} <small>min/pz</small></div>
+      <div class="fase-min">${fmtMin(d.totale_minuti)} <small>min/pz</small><span class="pzgg">${fmtPzGg(d.totale_minuti)} <small>pz/gg</small></span></div>
     </div>
     ${saldo > 0 ? `<div class="fase-riga fase-totale">
       <div class="fase-nome">Per il saldo<div class="fase-desc">${saldo} pz da produrre</div></div>
