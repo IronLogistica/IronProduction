@@ -40,6 +40,8 @@
   .barra-avanzamento{background:#132a42;border-radius:4px;height:8px;overflow:hidden;width:100%}
   .barra-avanzamento > div{height:100%;background:#2589c7}
   .pct{font-size:10px;color:#9fb8d0;margin-top:3px}
+  .ddtabile{display:inline-block;margin-top:5px;padding:3px 9px;border-radius:6px;background:#0f3a26;color:#5be39a;
+    border:1px solid #1a9e5c;font-size:11px;font-weight:900;letter-spacing:.5px}
   .codice-cella{cursor:zoom-in}
   #popup{position:fixed;inset:0;background:rgba(2,8,18,.88);display:none;align-items:center;justify-content:center;z-index:50;padding:20px}
   #popup.aperto{display:flex}
@@ -197,9 +199,9 @@ function apriPopup(i){
       <div class="popup-numero"><span>Q.tà ordinata</span><b>${r.quantita}</b></div>
       <div class="popup-numero"><span>Q.tà prodotta</span><b>${r.quantita_prodotta}</b></div>
       <div class="fonte-prodotta">${esc(r.fonte_prodotta)}</div>
-      <div class="popup-numero"><span>Q.tà consegnata</span><b>${r.quantita_evasa}</b></div>
-      <div class="popup-numero disp ${r.disponibile < 0 ? 'negativo' : ''}"><span>Disponibile a magazzino</span><b>${r.disponibile}</b></div>
       <div class="popup-numero saldo ${r.saldo_da_produrre <= 0 ? 'completo' : ''}"><span>Saldo da produrre</span><b>${r.saldo_da_produrre}</b></div>
+      <div class="popup-numero"><span>Evasa consegnata</span><b>${r.quantita_evasa}</b></div>
+      <div class="popup-numero disp ${r.disponibile < 0 ? 'negativo' : ''}"><span>Pronti da consegnare${r.disponibile > 0 ? ' · <b style="font-size:12px;color:#5be39a">DDTABILE</b>' : ''}</span><b>${r.disponibile}</b></div>
       <div class="popup-tempi-titolo">📑 Ordini di riferimento (${r.parti.length})</div>
       <div class="ord-rif">${r.parti.map(({o, r: x}) => `<div class="ord-rif-riga">
         <b>${esc(o.numero_ordine)}</b>${o.rif_cliente ? ' · ' + esc(o.rif_cliente) : ''}${o.sospeso ? ' <span class="tag tag-sospeso">⏸ SOSPESO</span>' : ''}
@@ -250,10 +252,10 @@ function stampaElenco(){
       .sort((a, b) => a.g.cliente.localeCompare(b.g.cliente) || a.codice.localeCompare(b.codice));
     if(!aperte.length) return '';
     return `<h2>${titolo}</h2><table><thead><tr><th>Cliente</th><th>Codice</th><th>Cod. interno</th><th>Descrizione</th><th>Ordini</th>
-      <th>Ord.</th><th>Prod.</th><th>Evasa</th><th>Disp. mag.</th><th>Saldo</th></tr></thead><tbody>${aperte.map(m => `<tr>
+      <th>Ord.</th><th>Prod.</th><th>Saldo da prod.</th><th>Evasa cons.</th><th>Pronti da cons.</th></tr></thead><tbody>${aperte.map(m => `<tr>
         <td>${esc(m.g.cliente)}</td><td><b>${esc(m.codice)}</b></td><td>${esc(codiciInterni[m.codice] || '—')}</td><td>${esc(m.descrizione)}</td>
         <td>${m.parti.map(({o}) => esc(o.numero_ordine)).join(', ')}</td>
-        <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n">${m.quantita_evasa}</td><td class="n">${m.disponibile}</td><td class="n"><b>${m.saldo_da_produrre}</b></td></tr>`).join('')}</tbody></table>`;
+        <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n"><b>${m.saldo_da_produrre}</b></td><td class="n">${m.quantita_evasa}</td><td class="n">${m.disponibile}${m.disponibile > 0 ? ' DDTABILE' : ''}</td></tr>`).join('')}</tbody></table>`;
   };
   const corpo = blocco('🔧 SALDATURA', elencoStampa.SALDATURA) + blocco('⭐ STELLE', elencoStampa.STELLE);
   const w = window.open('', '_blank');
@@ -308,7 +310,7 @@ async function carica(){
     return;
   }
   const intestazione = `<tr>
-      <th style="width:26%">Codice</th><th>Cod. interno</th><th>Ordine</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th title="Prodotta meno consegnata">Disponibile<br>a magazzino</th><th>Saldo</th><th style="width:16%">Avanzamento</th>
+      <th style="width:26%">Codice</th><th>Cod. interno</th><th>Ordine</th><th>Ordinata</th><th>Prodotta</th><th>Saldo<br>da produrre</th><th>Evasa<br>consegnata</th><th title="Prodotta meno consegnata">Pronti<br>da consegnare</th><th style="width:16%">Avanzamento</th>
     </tr>`;
   righeLive = [];
   // Una riga per codice: se lo stesso codice e' su piu' ordini del cliente le righe si riuniscono e si sommano;
@@ -382,12 +384,13 @@ async function carica(){
       <td class="cella-ordine">${cellaOrdine(m)}</td>
       <td>${m.quantita}</td>
       <td>${m.quantita_prodotta}</td>
+      <td><span class="saldo-badge ${m.saldo_da_produrre <= 0 ? 'completo' : ''}">${m.saldo_da_produrre}</span></td>
       <td>${m.quantita_evasa}</td>
       <td><span class="disp-badge ${m.disponibile < 0 ? 'negativo' : (m.disponibile === 0 ? 'zero' : '')}" title="${esc(m.fonte_prodotta)}">${m.disponibile}</span></td>
-      <td><span class="saldo-badge ${m.saldo_da_produrre <= 0 ? 'completo' : ''}">${m.saldo_da_produrre}</span></td>
       <td>
         <div class="barra-avanzamento"><div style="width:${m.pct}%"></div></div>
         <div class="pct">${m.pct}%</div>
+        ${m.disponibile > 0 ? `<span class="ddtabile" title="${m.disponibile} pz pronti: si può fare il DDT">DDTABILE</span>` : ''}
       </td>
     </tr>`; };
   const tabella = righe => `<table><thead>${intestazione}</thead><tbody>${righe.map(rigaHtml).join('')}</tbody></table>`;
