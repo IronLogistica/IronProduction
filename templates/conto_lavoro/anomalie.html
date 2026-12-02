@@ -15,9 +15,9 @@
 {% endif %}
 
 <p style="font-size:12px;color:var(--text-dim);margin:-4px 0 12px">
-  Tutte le anomalie dei codici in conto lavoro: quelle segnalate dagli <b>operai</b> col tasto sul cellulare in MasterWork
-  e quelle segnalate da <b>Angelo</b> qui sotto, di <b>tempo</b> (problema di produzione, compaiono nel LIVE) o di
-  <b>prezzo</b> (si tratta col cliente, non compaiono nel LIVE). Si chiudono con <b>✅ È stato risolto</b> e una nota.
+  Anomalie dei codici in conto lavoro segnalate da <b>Angelo</b>, di <b>tempo</b> (es. fase registrata 2 ore e invece ne servono 3:
+  compaiono nel LIVE) o di <b>prezzo</b> (si tratta col cliente, non compaiono nel LIVE). Le segnalazioni degli operai
+  dal cellulare (es. «è mancata la corrente») restano solo su MasterWork. Si chiudono con <b>✅ È stato risolto</b> e una nota.
 </p>
 
 <div class="mon-section" style="padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
@@ -80,7 +80,7 @@ function filtra(lista){
 
 const SEZIONI = [
   {genere: 'TEMPO', titolo: '⏱ Anomalie di TEMPO / produzione', colore: '#e0a800',
-   nota: 'Segnalate dagli operai e da Angelo: tempi, fasi, pezzo — compaiono nel LIVE per plant manager e operai.'},
+   nota: 'Segnalate da Angelo: tempi e fasi da rivedere — compaiono nel LIVE, sopra la foto del codice.'},
   {genere: 'PREZZO', titolo: '💶 Anomalie di PREZZO', colore: '#a970ff',
    nota: 'Tempi già ottimizzati: si tratta solo col cliente — NON compaiono nel LIVE.'},
 ];

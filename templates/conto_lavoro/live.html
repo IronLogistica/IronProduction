@@ -70,7 +70,11 @@
   .anomalia-motivo{font-size:14px;color:#ffd6d6;margin-top:2px}
   .anomalia-meta{font-size:11px;color:#c79a9a}
   .btn-risolto{background:#1a9e5c;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-weight:800;cursor:pointer;white-space:nowrap}
-  .popup-tempi{width:280px;display:flex;flex-direction:column;gap:6px;max-height:min(80vh,760px);overflow:auto}
+  .popup-sx{width:min(44vw,640px);display:flex;flex-direction:column;gap:10px}
+  .popup-sx .popup-foto,.popup-sx .popup-foto-vuota{width:100%;height:min(46vh,480px)}
+  .popup-tempi{display:flex;flex-direction:column;gap:6px}
+  .popup-anomalie-tempi{display:flex;flex-direction:column;gap:6px}
+  .popup-anomalie-tempi .popup-sezione{font-size:14px}
   .popup-tempi-titolo{font-size:12px;text-transform:uppercase;color:#4d9fd6;font-weight:800;letter-spacing:.4px}
   .fase-riga{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#0f2237;border-radius:8px;padding:8px 10px}
   .fase-nome{font-size:12px;color:#eaf4ff;font-weight:700}
@@ -140,10 +144,13 @@ function apriPopup(i){
   const interno = codiciInterni[r.codice];
   document.getElementById('popup-box').classList.remove('semplice');
   document.getElementById('popup-box').innerHTML = `
-    <img class="popup-foto" src="${srcFoto(r)}" onerror="this.outerHTML='<div class=&quot;popup-foto-vuota&quot;>📦</div>'">
-    <div class="popup-tempi" id="popup-tempi">
-      <div class="popup-tempi-titolo">⏱ Tempi standard per fase</div>
-      <div class="popup-rif">Caricamento da MasterWork…</div>
+    <div class="popup-sx">
+      <div class="popup-tempi" id="popup-tempi">
+        <div class="popup-tempi-titolo">⏱ Tempi standard per fase</div>
+        <div class="popup-rif">Caricamento da MasterWork…</div>
+      </div>
+      ${anomaliePerCodice(r.codice).length ? `<div class="popup-anomalie-tempi">${anomaliePerCodice(r.codice).map(a => `<div class="popup-sezione rossa">⚠️ <b>ANOMALIA DI TEMPO</b> — ${esc(a.chi)} (${esc(dataOra(a.quando))}): “${esc(a.descrizione)}”</div>`).join('')}</div>` : ''}
+      <img class="popup-foto" src="${srcFoto(r)}" onerror="this.outerHTML='<div class=&quot;popup-foto-vuota&quot;>📦</div>'">
     </div>
     <div class="popup-dati">
       <div class="popup-codice">${esc(r.codice)}</div>
@@ -152,7 +159,6 @@ function apriPopup(i){
       <div class="popup-rif">👥 ${esc(g.cliente)} · Ordine ${esc(o.numero_ordine)}${o.rif_cliente ? ' · ' + esc(o.rif_cliente) : ''}</div>
       ${o.sospeso ? `<div class="popup-sezione rossa">⏸ <b>ORDINE SOSPESO</b> — non produrre finché non viene riattivato</div>` : ''}
       ${r.revisione ? `<div class="popup-sezione gialla">🔁 <b>DA REVISIONARE</b>${r.revisione.nota ? ': ' + esc(r.revisione.nota) : ''}</div>` : ''}
-      ${anomaliePerCodice(r.codice).map(a => `<div class="popup-sezione rossa">⚠️ <b>${esc(a.chi)}</b> (${esc(dataOra(a.quando))}): “${esc(a.descrizione)}”</div>`).join('')}
       <div class="popup-numero"><span>Q.tà ordinata</span><b>${r.quantita}</b></div>
       <div class="popup-numero"><span>Q.tà prodotta</span><b>${r.quantita_prodotta}</b></div>
       <div class="popup-numero"><span>Q.tà consegnata</span><b>${r.quantita_evasa}</b></div>

@@ -5,6 +5,10 @@
 //     chiuse in cl_anomalia_risolta;
 //   - ANGELO:  segnalate dal pulsante ⚠️ su un codice (cl_anomalia).
 const CLA = {aperte: [], perCodice: {}, avviso: ''};
+// Le segnalazioni degli operai su MasterWork (es. "e' mancata la corrente") restano SOLO su MasterWork: nel Conto lavoro
+// entrano solo le anomalie di TEMPO/PREZZO inserite da Angelo (es. fase registrata 2 ore, in realta' 3) — Mauri, 02/12/2026.
+// Per riattivare la fonte operai basta mettere true.
+const CLA_FONTE_OPERAI = false;
 const claEsc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const claData = iso => {
   if(!iso) return '';
@@ -26,7 +30,7 @@ async function claCarica(codici){
   const avvisi = [];
   const [risolte, mw, angelo] = await Promise.all([
     claJson('/conto-lavoro/api/anomalie-risolte'),
-    codici && codici.length ? claPost('/api/masterwork/anomalie', {codici}) : Promise.resolve({anomalie: []}),
+    CLA_FONTE_OPERAI && codici && codici.length ? claPost('/api/masterwork/anomalie', {codici}) : Promise.resolve({anomalie: []}),
     claJson('/conto-lavoro/api/anomalie-angelo?stato=aperte'),
   ]);
   const giaRisolte = new Set(Array.isArray(risolte) ? risolte.map(x => x.mw_id) : []);
