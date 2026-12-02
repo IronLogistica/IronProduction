@@ -110,6 +110,10 @@
   .ord-rif-riga{background:#0f2237;border-radius:8px;padding:7px 10px;font-size:12px}
   .ord-rif-riga b{font-size:14px;color:#fff}
   .ord-rif-riga .num{color:#9fb8d0;margin-top:2px}
+  .sezione-lavorazione.chiusi{border-left-color:#1a9e5c;margin-top:28px;color:#9be3b5}
+  table.tab-chiusi{opacity:.8}
+  table.tab-chiusi td{padding:5px 8px}
+  .chiuso-ok{color:#5be39a;font-weight:900}
   .vuoto{color:var(--text-dim);font-style:italic;padding:20px;text-align:center}
 </style>
 </head>
@@ -331,17 +335,31 @@ async function carica(){
     }));
     return [...mappa.values()].map(m => {
       const arr = fmtQ;
+      // ORDINI CHIUSI (Mauri, 02/12/2026): una riga d'ordine tutta consegnata (evasa >= ordinata) esce dal codice
+      // e va in fondo, in "ULTIMI ORDINI CHIUSI"; in alto restano solo gli ordini ancora da completare.
+      const chiusa = ({r}) => r.quantita > 0 && r.quantita_evasa + 1e-6 >= r.quantita;
+      const partiChiuse = m.parti.filter(chiusa);
+      partiChiuse.forEach(({o, r}) => chiusi.push({g, tipo, o, r, codice: m.codice, descrizione: m.descrizione}));
+      const evasaChiuseAuto = partiChiuse.filter(({r}) => !r.prodotta_manuale).reduce((t, {r}) => t + r.quantita_evasa, 0);
+      m.parti = m.parti.filter(x => !chiusa(x));
+      if(!m.parti.length) return null;                       // tutti gli ordini del codice chiusi: solo in fondo
+      m.n_chiusi = partiChiuse.length;
+      m.quantita = m.parti.reduce((t, {r}) => t + r.quantita, 0);
+      m.quantita_evasa = m.parti.reduce((t, {r}) => t + r.quantita_evasa, 0);
       // PRODOTTA del codice contata UNA volta: la Prodotta automatica e' il totale del codice, uguale su ogni riga
       // d'ordine — sommarla per ogni ordine dello stesso codice la moltiplicava. Le correzioni manuali di una riga
       // restano di quella riga.
       const manuali = m.parti.filter(({r}) => r.prodotta_manuale);
       const auto = m.parti.filter(({r}) => !r.prodotta_manuale);
       const mw = prodottoMW[m.codice];
-      const totaleAuto = mw ? mw.pezzi : (auto.length ? auto[0].r.quantita_prodotta : 0);
+      // i pezzi gia' consegnati con gli ordini chiusi non restano a questo codice: si tolgono dalla Prodotta
+      const totaleAuto = Math.max(0, (mw ? mw.pezzi : (auto.length || partiChiuse.length
+                                       ? [...auto, ...partiChiuse][0].r.quantita_prodotta : 0)) - evasaChiuseAuto);
       m.fonte_prodotta = mw
         ? 'Da MasterWork: ' + mw.dettaglio.map(d => `${d.interno} ultima fase ${d.fase} ${d.pezzi} pz`).join(' + ')
         : 'Dagli ordini di produzione di IronProduction';
       if(manuali.length) m.fonte_prodotta += ` · ${manuali.length === m.parti.length ? 'tutte le righe' : manuali.length + ' righe'} corrette a mano`;
+      if(partiChiuse.length) m.fonte_prodotta += ` · tolti ${arr(evasaChiuseAuto)} pz già consegnati con ${partiChiuse.length} ordin${partiChiuse.length === 1 ? 'e chiuso' : 'i chiusi'}`;
       m.quantita_prodotta = arr(manuali.reduce((t, {r}) => t + r.quantita_prodotta, 0) + (auto.length ? totaleAuto : 0));
       // ripartizione della Prodotta automatica sugli ordini, dal piu' vecchio, solo per il dettaglio nel popup
       let resto = totaleAuto;
@@ -357,7 +375,7 @@ async function carica(){
       m.tutti_sospesi = m.parti.every(({o}) => o.sospeso);
       m.n_sospesi = m.parti.filter(({o}) => o.sospeso).length;
       return m;
-    });
+    }).filter(Boolean);
   };
   const cellaOrdine = m => {
     if(m.parti.length === 1){
@@ -413,10 +431,35 @@ async function carica(){
     }).join('');
     return html ? `<div class="sezione-lavorazione ${classe}">${titolo}</div>${html}` : '';
   };
+  const chiusi = [];
   const saldatura = sezione('SALDATURA', '🔧 SALDATURA', 'saldatura');
   const stelle = sezione('STELLE', '⭐ STELLE', 'stelle');
   // Se non c'e' nessuna stella il LIVE resta come prima, senza titolo di sezione.
-  box.innerHTML = stelle ? saldatura + stelle : saldatura.replace(/<div class="sezione-lavorazione[^>]*>[^<]*<\/div>/, '');
+  const aperti = stelle ? saldatura + stelle : saldatura.replace(/<div class="sezione-lavorazione[^>]*>[^<]*<\/div>/, '');
+  box.innerHTML = (aperti || '<div class="vuoto">Nessun ordine da completare.</div>') + sezioneChiusi(chiusi);
+}
+// ULTIMI ORDINI CHIUSI: in fondo, divisi per cliente, i piu' recenti per primi (Mauri, 02/12/2026)
+const MAX_CHIUSI_PER_CLIENTE = 15;
+function sezioneChiusi(chiusi){
+  if(!chiusi.length) return '';
+  const perCliente = new Map();
+  chiusi.forEach(x => { if(!perCliente.has(x.g.cliente_id)) perCliente.set(x.g.cliente_id, {g: x.g, righe: []}); perCliente.get(x.g.cliente_id).righe.push(x); });
+  const blocchi = [...perCliente.values()].sort((a, b) => a.g.cliente.localeCompare(b.g.cliente)).map(({g, righe}) => {
+    righe.sort((a, b) => String(b.o.data || '').localeCompare(String(a.o.data || '')) || b.r.riga_id - a.r.riga_id);
+    const visibili = righe.slice(0, MAX_CHIUSI_PER_CLIENTE);
+    return `<div class="gruppo-cliente">
+      <div class="intestazione-cliente">👥 ${esc(g.cliente)} <span style="font-weight:600;font-size:11px;color:var(--text-dim)">${righe.length} chius${righe.length === 1 ? 'o' : 'i'}${righe.length > visibili.length ? ` · mostrati gli ultimi ${visibili.length}` : ''}</span></div>
+      <table class="tab-chiusi"><thead><tr><th style="width:26%">Codice</th><th>Cod. interno</th><th>Ordine</th><th>Data ordine</th><th>Lavorazione</th><th>Ordinata</th><th>Evasa consegnata</th><th></th></tr></thead>
+      <tbody>${visibili.map(x => `<tr>
+        <td style="text-align:left"><div class="codice">${esc(x.codice)}</div><div class="descr">${esc(x.descrizione)}</div></td>
+        <td>${codiciInterni[x.codice] ? `<span class="cod-interno">${esc(codiciInterni[x.codice])}</span>` : '<span class="cod-interno manca">—</span>'}</td>
+        <td>${esc(x.o.numero_ordine)}${x.o.rif_cliente ? `<div class="descr">${esc(x.o.rif_cliente)}</div>` : ''}</td>
+        <td>${x.o.data ? esc(x.o.data.split('-').reverse().join('/')) : '—'}</td>
+        <td>${x.tipo === 'STELLE' ? '⭐ Stelle' : '🔧 Saldatura'}</td>
+        <td>${x.r.quantita}</td><td>${x.r.quantita_evasa}</td><td><span class="chiuso-ok">✅ CHIUSO</span></td>
+      </tr>`).join('')}</tbody></table></div>`;
+  }).join('');
+  return `<div class="sezione-lavorazione chiusi">✅ ULTIMI ORDINI CHIUSI <small>tutto consegnato — tolti dai codici in alto</small></div>${blocchi}`;
 }
 carica();
 setInterval(carica, 20000);
