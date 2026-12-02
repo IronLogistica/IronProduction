@@ -128,6 +128,44 @@ class TestAnomalieContoLavoro(unittest.TestCase):
         self.assertTrue(r.json['ok'])
         pp._ANOMALIE_TEMPI_MW_CACHE.update(t=0, dati=None)
 
+    def test_prodotta_da_masterwork_ultima_fase(self):
+        """Prodotta del LIVE = pezzi dell'ultima fase in MasterWork, contati dalla data dell'ordine."""
+        pp._PRODOTTO_MW_CACHE.clear()
+        live = self.c.get('/conto-lavoro/api/live').json
+        riga = live[0]['ordini'][0]['righe'][0]
+        self.assertIn('prodotta_manuale', riga)
+        self.assertFalse(riga['prodotta_manuale'])
+        self.assertTrue(live[0]['ordini'][0]['data'])            # data dell'ordine per "contare da"
+        inviati = {}
+
+        def finto_get(url, params=None, timeout=None):
+            m = mock.Mock(ok=True)
+            trovato = (params or {}).get('codice') == 'AS_001693'
+            m.json.return_value = {'foto_url': '', 'articoli': [{'codice_interno': 'FZ240'}] if trovato else []}
+            return m
+
+        def finto_post(url, json=None, timeout=None):
+            inviati.update(json['codici'])
+            m = mock.Mock(ok=True)
+            m.json.return_value = {'FZ240': {'ultima_fase': 'B', 'descrizione_fase': 'SALDATURA', 'pezzi': 42}}
+            return m
+        with mock.patch.object(pp.requests, 'get', side_effect=finto_get), \
+                mock.patch.object(pp.requests, 'post', side_effect=finto_post):
+            r = self.c.post('/api/masterwork/prodotto-ultima-fase',
+                            json={'codici': {'AS_001693': '2026-10-01', 'SENZA_INTERNO': None}})
+        self.assertTrue(r.json['ok'])
+        self.assertEqual(inviati, {'FZ240': '2026-10-01'})
+        self.assertEqual(r.json['prodotto']['AS_001693']['pezzi'], 42)
+        self.assertEqual(r.json['prodotto']['AS_001693']['dettaglio'][0]['fase'], 'SALDATURA')
+        self.assertEqual(len(r.json['prodotto']), 1)
+        # MasterWork giu': ok=False e nessun dato, il LIVE resta sulla Prodotta degli OP
+        pp._PRODOTTO_MW_CACHE.clear()
+        with mock.patch.object(pp.requests, 'get', side_effect=finto_get), \
+                mock.patch.object(pp.requests, 'post', side_effect=pp.requests.exceptions.ConnectionError()):
+            r = self.c.post('/api/masterwork/prodotto-ultima-fase', json={'codici': {'AS_001693': None}})
+        self.assertFalse(r.json['ok'])
+        self.assertEqual(r.json['prodotto'], {})
+
     def test_anomalia_segnalata_da_angelo(self):
         with self.app.app_context():
             aid = clm.ClArticoloCliente.query.first().id

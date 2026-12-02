@@ -271,7 +271,8 @@ COOKIE_TOTEM = 'ip_postazione_live'
 _TOTEM_GET = ('/conto-lavoro/live', '/conto-lavoro/api/live', '/conto-lavoro/api/anomalie-risolte',
               '/conto-lavoro/api/anomalie-angelo', '/conto-lavoro/etichetta/', '/api/masterwork/foto/', '/api/masterwork/tempi-standard/',
               '/favicon.ico', '/static/')
-_TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie', '/api/masterwork/anomalie-tempi')
+_TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie', '/api/masterwork/anomalie-tempi',
+               '/api/masterwork/prodotto-ultima-fase')
 
 
 def _consentito_alla_postazione(metodo, percorso):
@@ -1864,10 +1865,14 @@ def api_live():
             righe.append({'riga_id': r.id, 'revisione': _revisione_dict(revisioni.get(r.id)),
                           'articolo_id': r.articolo_id, 'codice': codice, 'descrizione': r.descrizione,
                           'quantita': ordinata, 'quantita_prodotta': prodotta,
+                          'prodotta_manuale': r.quantita_prodotta_manuale is not None,
                           'quantita_evasa': float(r.quantita_evasa or 0),
                           'saldo_da_produrre': saldo, 'pct': pct, 'ha_foto': r.articolo_id in con_foto,
                           'lavorazione': lavorazioni.get(r.articolo_id, 'SALDATURA')})
+        # data dell'ordine: da quel giorno si contano i pezzi prodotti in MasterWork per i suoi codici
+        data_ordine = o.data_documento or (o.creato_il.date() if o.creato_il else None)
         g['ordini'].append({'id': o.id, 'numero_ordine': o.numero_ordine, 'rif_cliente': o.rif_cliente,
+                            'data': data_ordine.isoformat() if data_ordine else None,
                             'sospeso': o.stato == 'SOSPESO', 'righe': righe})
     return jsonify(sorted(gruppi.values(), key=lambda g: g['cliente']))
 
