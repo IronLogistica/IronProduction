@@ -118,6 +118,22 @@ class ClOrdinePlurimensile(db.Model):
     aggiornato_il = db.Column(db.DateTime(timezone=True), nullable=False, default=_adesso)
 
 
+STATI_ARTICOLO = ('NUOVO', 'REVISIONE', 'SOSPESO')
+
+
+class ClArticoloStato(db.Model):
+    """Stato del codice deciso da Angelo (dalla 0011): NUOVO (fasi da vedere), REVISIONE (fasi da rivedere),
+    SOSPESO (prezzi da rivedere: non si produce). Senza riga = normale. Ogni cambio va in cl_audit."""
+    __bind_key__ = BIND
+    __tablename__ = 'cl_articolo_stato'
+    articolo_id = db.Column(db.Integer, db.ForeignKey('cl_articolo_cliente.id', ondelete='CASCADE'), primary_key=True)
+    stato = db.Column(db.String(10), nullable=False)
+    nota = db.Column(db.Text, nullable=False, default='')
+    segnalato_da = db.Column(db.String(80), nullable=False, default='')
+    aggiornato_il = db.Column(db.DateTime(timezone=True), nullable=False, default=_adesso)
+    __table_args__ = (db.CheckConstraint("stato IN ('NUOVO','REVISIONE','SOSPESO')", name='cl_articolo_stato_stato_check'),)
+
+
 class ClFotoArticolo(db.Model):
     """Foto di riferimento (com'è fatto il pezzo) per un codice articolo
     cliente — stesso pattern di FotoArticolo in IronProduction: base64 nel

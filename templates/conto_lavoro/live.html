@@ -67,6 +67,12 @@
   tr.sospeso td.cella-ordine{opacity:1}
   .tag{display:inline-block;margin-top:3px;padding:2px 6px;border-radius:4px;font-size:9px;font-weight:800;letter-spacing:.3px}
   .tag-sospeso{background:#5a1010;color:#ff8a8a;border:1px solid #c0392b}
+  .tag-stato{display:inline-block;margin-top:3px;margin-right:4px;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:900;letter-spacing:.3px}
+  .tag-stato.NUOVO{background:#2b2600;color:#ffe766;border:1px solid #ffd400}
+  .tag-stato.REVISIONE{background:#2d1200;color:#ffb36b;border:1px solid #ff9f43}
+  .tag-stato.SOSPESO{background:#7a0000;color:#fff;border:1px solid #ff3b3b;animation:lampeggia 1.4s infinite}
+  tr.art-sospeso td{background:rgba(160,0,0,.28)}
+  tr.art-sospeso td:first-child{box-shadow:inset 6px 0 0 #ff3b3b}
   .tag-revisione{background:#3d2a00;color:#ffc94d;border:1px solid #e0a800}
   .tag-anomalia{background:#5a1010;color:#fff;border:1px solid #ff4d4d;animation:lampeggia 1.4s infinite}
   @keyframes lampeggia{50%{opacity:.55}}
@@ -174,6 +180,7 @@ async function caricaProdottoMW(gruppi){
 const fmtQ = x => Math.round(x * 1000) / 1000;
 // Popup: foto grande + riepilogo della riga (richiesta di Mauri, 28/11/2026)
 let righeLive = [];
+const ICONE_STATO = {NUOVO: '🆕', REVISIONE: '🔁', SOSPESO: '⛔'};
 let elencoStampa = {SALDATURA: [], STELLE: []};
 function srcFoto(r){
   return r.ha_foto ? `/conto-lavoro/api/articoli/${r.articolo_id}/foto` : `/api/masterwork/foto/${encodeURIComponent(r.codice)}`;
@@ -199,6 +206,7 @@ function apriPopup(i){
       <div class="popup-descr">${esc(r.descrizione)}</div>
       <div class="popup-rif">👥 ${esc(g.cliente)}</div>
       ${r.tutti_sospesi ? `<div class="popup-sezione rossa">⏸ <b>${r.parti.length > 1 ? 'TUTTI GLI ORDINI SONO SOSPESI' : 'ORDINE SOSPESO'}</b> — non produrre finché non viene riattivato</div>` : ''}
+      ${r.stato_articolo ? `<div class="popup-sezione ${r.stato_articolo.stato === 'SOSPESO' ? 'rossa' : 'gialla'}" style="font-size:14px">${ICONE_STATO[r.stato_articolo.stato] || ''} <b>${esc(r.stato_articolo.testo)}</b>${r.stato_articolo.stato === 'SOSPESO' ? ' — Marcello, non produrlo' : ' — segui la procedura di Marcello'}${r.stato_articolo.nota ? `<div style="margin-top:4px">${esc(r.stato_articolo.nota)}</div>` : ''}<div style="font-size:11px;color:#9fb8d0;margin-top:2px">${esc(r.stato_articolo.segnalato_da)} · ${esc(r.stato_articolo.il)}</div></div>` : ''}
       ${r.revisione ? `<div class="popup-sezione gialla">🔁 <b>DA REVISIONARE</b>${r.revisione.nota ? ': ' + esc(r.revisione.nota) : ''}</div>` : ''}
       <div class="popup-numero"><span>Q.tà ordinata</span><b>${r.quantita}</b></div>
       <div class="popup-numero"><span>Q.tà prodotta</span><b>${r.quantita_prodotta}</b></div>
@@ -257,7 +265,7 @@ function stampaElenco(){
     if(!aperte.length) return '';
     return `<h2>${titolo}</h2><table><thead><tr><th>Cliente</th><th>Codice</th><th>Cod. interno</th><th>Descrizione</th><th>Ordini</th>
       <th>Ord.</th><th>Prod.</th><th>Saldo da prod.</th><th>Evasa cons.</th><th>Pronti da cons.</th></tr></thead><tbody>${aperte.map(m => `<tr>
-        <td>${esc(m.g.cliente)}</td><td><b>${esc(m.codice)}</b></td><td>${esc(codiciInterni[m.codice] || '—')}</td><td>${esc(m.descrizione)}</td>
+        <td>${esc(m.g.cliente)}</td><td><b>${esc(m.codice)}</b>${m.stato_articolo ? ` <b>${esc(m.stato_articolo.testo)}</b>` : ''}</td><td>${esc(codiciInterni[m.codice] || '—')}</td><td>${esc(m.descrizione)}</td>
         <td>${m.parti.map(({o}) => esc(o.numero_ordine)).join(', ')}</td>
         <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n"><b>${m.saldo_da_produrre}</b></td><td class="n">${m.quantita_evasa}</td><td class="n">${m.disponibile}${m.disponibile > 0 ? ' DDTABILE' : ''}</td></tr>`).join('')}</tbody></table>`;
   };
@@ -331,6 +339,7 @@ async function carica(){
       m.parti.push({o, r});
       m.quantita += r.quantita; m.quantita_prodotta += r.quantita_prodotta; m.quantita_evasa += r.quantita_evasa;
       if(r.revisione && !m.revisione) m.revisione = r.revisione;
+      if(r.stato_articolo && !m.stato_articolo) m.stato_articolo = r.stato_articolo;
       m.ha_foto = m.ha_foto || r.ha_foto;
     }));
     return [...mappa.values()].map(m => {
@@ -386,13 +395,14 @@ async function carica(){
       ${m.n_sospesi ? `<span class="tag tag-sospeso">⏸ ${m.n_sospesi} SOSPES${m.n_sospesi === 1 ? 'O' : 'I'}</span>` : ''}`;
   };
   const rigaHtml = m => { const i = righeLive.push(m) - 1; return `
-    <tr class="${m.tutti_sospesi ? 'sospeso' : ''}">
+    <tr class="${m.tutti_sospesi ? 'sospeso' : ''} ${m.stato_articolo && m.stato_articolo.stato === 'SOSPESO' ? 'art-sospeso' : ''}">
       <td class="codice-cella" onclick="apriPopup(${i})" title="Clicca per ingrandire">
         ${m.ha_foto
           ? `<img class="miniatura" src="/conto-lavoro/api/articoli/${m.articolo_id}/foto" loading="lazy">`
           : `<img class="miniatura" src="/api/masterwork/foto/${encodeURIComponent(m.codice)}" loading="lazy"
                  onerror="this.outerHTML='<div class=&quot;miniatura-vuota&quot;>📦</div>'">`}
         <div><div class="codice">${esc(m.codice)}</div><div class="descr">${esc(m.descrizione)}</div>
+          ${m.stato_articolo ? `<span class="tag-stato ${m.stato_articolo.stato}" title="${esc(m.stato_articolo.nota)}">${ICONE_STATO[m.stato_articolo.stato] || ''} ${esc(m.stato_articolo.testo)}</span>` : ''}
           ${m.revisione ? `<span class="tag tag-revisione" title="${esc(m.revisione.nota)}">🔁 DA REVISIONARE</span>` : ''}
           ${anomaliePerCodice(m.codice).length ? `<span class="tag tag-anomalia">⚠️ ${anomaliePerCodice(m.codice).length} ANOMALIA</span>` : ''}</div>
       </td>

@@ -389,6 +389,35 @@ async function salvaLavorazione(id, sel){
   sel.disabled = false;
 }
 
+// STATO del codice deciso da Angelo (Mauri, 02/12/2026): NUOVO: FASI DA VEDERE / FASI DA RIVEDERE / SOSPESO.
+// Si salva qui e poi si porta su MasterWork: cellulare degli operai e blocco dell'avvio per i SOSPESI.
+const STATI_ART = {'': '— normale', NUOVO: '🆕 NUOVO: fasi da vedere', REVISIONE: '🔁 Fasi da rivedere', SOSPESO: '⛔ SOSPESO: non produrre'};
+const COLORI_ART = {NUOVO: '#ffd400', REVISIONE: '#ff9f43', SOSPESO: '#ff4d4d'};
+async function salvaStatoArticolo(id, codice, sel){
+  const prima = sel.dataset.prima || '';
+  const stato = sel.value;
+  const annulla = () => { sel.value = prima; };
+  if(!(await richiediAngelo())){ annulla(); return; }
+  let nota = '';
+  if(stato === 'SOSPESO'){
+    nota = prompt(`Perché ${codice} è SOSPESO? (es. prezzi da rivedere col cliente)\nMarcello non lo deve produrre: sul cellulare l'avvio sarà bloccato.`, 'Prezzi da rivedere col cliente');
+    if(nota === null || !nota.trim()){ annulla(); return; }
+  } else if(stato){
+    nota = prompt(`Nota per ${codice} (facoltativa):`, '') || '';
+  }
+  sel.disabled = true;
+  try{
+    const d = await chiama(`/conto-lavoro/api/articoli/${id}/stato`, 'PUT', {stato, nota});
+    if(!d.ok){ annulla(); showToast('❌ ' + (d.error || 'Non salvato'), true); sel.disabled = false; return; }
+    sel.dataset.prima = stato;
+    sel.style.color = COLORI_ART[stato] || '';
+    const mw = await chiama('/api/masterwork/stato-articolo', 'POST', {codice, stato});
+    if(mw.ok) showToast(`✅ ${codice}: ${STATI_ART[stato]} — MasterWork aggiornato (${(mw.interni || []).join(', ')})`);
+    else showToast(`⚠️ ${codice} salvato qui, ma MasterWork non è stato aggiornato: ${mw.error || 'errore'}`, true);
+  }catch(e){ annulla(); showToast('❌ Errore di rete: non salvato.', true); }
+  sel.disabled = false;
+}
+
 async function caricaMagazzino(){
   const box = document.getElementById('magazzino-box');
   let gruppi;
@@ -406,10 +435,14 @@ async function caricaMagazzino(){
         <span style="font-size:11px;color:var(--text-dim)"> — ${g.articoli.length} codice/i</span></div>
       <div style="padding:10px 14px;overflow-x:auto">
         <table class="mon-table" style="width:100%">
-          <thead><tr><th></th><th>Codice</th><th>Descrizione</th><th>Lavorazione</th><th>U.M.</th><th>Giacenza</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo da produrre</th><th>Anomalie / storico</th></tr></thead>
+          <thead><tr><th></th><th>Codice</th><th>Descrizione</th><th title="Deciso da Angelo: lo vedono gli operai sul cellulare">Stato</th><th>Lavorazione</th><th>U.M.</th><th>Giacenza</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo da produrre</th><th>Anomalie / storico</th></tr></thead>
           <tbody>${g.articoli.map(a => `<tr>
               <td>${a.ha_foto ? `<img src="/conto-lavoro/api/articoli/${a.articolo_id}/foto" style="width:28px;height:28px;object-fit:cover;border-radius:4px">` : '📦'}</td>
               <td>${claCodice(a.codice)}</td><td>${esc(a.descrizione)}</td>
+              <td><select data-prima="${a.stato_articolo ? a.stato_articolo.stato : ''}" onchange="salvaStatoArticolo(${a.articolo_id}, '${esc(a.codice).replace(/'/g, "\\'")}', this)"
+                    style="font-weight:800;color:${a.stato_articolo ? COLORI_ART[a.stato_articolo.stato] : 'inherit'}"
+                    title="${a.stato_articolo ? esc(a.stato_articolo.nota + ' — ' + a.stato_articolo.segnalato_da + ' ' + a.stato_articolo.il) : 'Normale'}">
+                ${Object.entries(STATI_ART).map(([k, v]) => `<option value="${k}"${(a.stato_articolo ? a.stato_articolo.stato : '') === k ? ' selected' : ''}>${v}</option>`).join('')}</select></td>
               <td><select onchange="salvaLavorazione(${a.articolo_id}, this)" title="Nel LIVE il codice va nella sezione scelta">
                 <option value="SALDATURA"${a.lavorazione !== 'STELLE' ? ' selected' : ''}>Saldatura</option>
                 <option value="STELLE"${a.lavorazione === 'STELLE' ? ' selected' : ''}>Stelle</option></select></td>
