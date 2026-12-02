@@ -377,6 +377,18 @@ function apriStorico(codice){
     <div class="cla-azioni"><button class="cla-annulla" onclick="claChiudi()">Chiudi</button></div></div>`);
 }
 
+async function salvaLavorazione(id, sel){
+  const prima = sel.value === 'STELLE' ? 'SALDATURA' : 'STELLE';
+  sel.disabled = true;
+  try{
+    const r = await fetch(`/conto-lavoro/api/articoli/${id}/lavorazione`, {method:'PUT',
+      headers:{'Content-Type':'application/json'}, body: JSON.stringify({tipo: sel.value})});
+    const d = await r.json().catch(() => ({}));
+    if(!r.ok || d.ok === false){ sel.value = prima; alert(d.error || 'Non salvato.'); }
+  }catch(e){ sel.value = prima; alert('Errore di rete: non salvato.'); }
+  sel.disabled = false;
+}
+
 async function caricaMagazzino(){
   const box = document.getElementById('magazzino-box');
   let gruppi;
@@ -394,10 +406,14 @@ async function caricaMagazzino(){
         <span style="font-size:11px;color:var(--text-dim)"> — ${g.articoli.length} codice/i</span></div>
       <div style="padding:10px 14px;overflow-x:auto">
         <table class="mon-table" style="width:100%">
-          <thead><tr><th></th><th>Codice</th><th>Descrizione</th><th>U.M.</th><th>Giacenza</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo da produrre</th><th>Anomalie / storico</th></tr></thead>
+          <thead><tr><th></th><th>Codice</th><th>Descrizione</th><th>Lavorazione</th><th>U.M.</th><th>Giacenza</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo da produrre</th><th>Anomalie / storico</th></tr></thead>
           <tbody>${g.articoli.map(a => `<tr>
               <td>${a.ha_foto ? `<img src="/conto-lavoro/api/articoli/${a.articolo_id}/foto" style="width:28px;height:28px;object-fit:cover;border-radius:4px">` : '📦'}</td>
-              <td>${claCodice(a.codice)}</td><td>${esc(a.descrizione)}</td><td>${esc(a.udm)}</td>
+              <td>${claCodice(a.codice)}</td><td>${esc(a.descrizione)}</td>
+              <td><select onchange="salvaLavorazione(${a.articolo_id}, this)" title="Nel LIVE il codice va nella sezione scelta">
+                <option value="SALDATURA"${a.lavorazione !== 'STELLE' ? ' selected' : ''}>Saldatura</option>
+                <option value="STELLE"${a.lavorazione === 'STELLE' ? ' selected' : ''}>Stelle</option></select></td>
+              <td>${esc(a.udm)}</td>
               <td style="font-weight:800">${a.giacenza}</td>
               <td>${a.quantita_ordinata}</td><td>${a.quantita_prodotta}</td><td>${a.quantita_evasa}</td>
               <td style="font-weight:800;color:${a.saldo_da_produrre > 0 ? '#e0a800' : '#1a9e5c'}">${a.saldo_da_produrre}</td>

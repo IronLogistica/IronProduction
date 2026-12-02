@@ -92,6 +92,20 @@ class ClArticoloCliente(db.Model):
     cliente = db.relationship('ClCliente')
 
 
+LAVORAZIONI = ('SALDATURA', 'STELLE')
+
+
+class ClArticoloLavorazione(db.Model):
+    """Tipo di lavorazione di un codice articolo cliente (dalla 0009): SALDATURA o STELLE.
+    Serve al LIVE per separare le due lavorazioni. Un articolo senza riga conta come SALDATURA."""
+    __bind_key__ = BIND
+    __tablename__ = 'cl_articolo_lavorazione'
+    articolo_id = db.Column(db.Integer, db.ForeignKey('cl_articolo_cliente.id', ondelete='CASCADE'), primary_key=True)
+    tipo = db.Column(db.String(10), nullable=False, default='SALDATURA')
+    aggiornato_il = db.Column(db.DateTime(timezone=True), nullable=False, default=_adesso)
+    __table_args__ = (db.CheckConstraint("tipo IN ('SALDATURA','STELLE')", name='ck_cl_articolo_lavorazione_tipo'),)
+
+
 class ClFotoArticolo(db.Model):
     """Foto di riferimento (com'è fatto il pezzo) per un codice articolo
     cliente — stesso pattern di FotoArticolo in IronProduction: base64 nel

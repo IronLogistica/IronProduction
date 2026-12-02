@@ -85,6 +85,9 @@
   .popup-sezione.gialla{border:1px solid #e0a800;background:#1d1600}
   .risolvi-box{background:#0a1623;border:2px solid #1a9e5c;border-radius:12px;padding:20px;width:min(560px,94vw)}
   .risolvi-box textarea{width:100%;min-height:110px;background:#0f2237;color:#fff;border:1px solid #1e6fa5;border-radius:8px;padding:10px;font:inherit;font-size:14px}
+  .sezione-lavorazione{margin:6px 0 12px;padding:8px 14px;border-left:5px solid var(--accent);background:#0b1d33;border-radius:0 8px 8px 0;font-size:16px;font-weight:900;letter-spacing:.6px}
+  .sezione-lavorazione.stelle{border-left-color:#e0a800}
+  .sezione-lavorazione small{font-size:11px;font-weight:600;color:var(--text-dim);margin-left:8px}
   .vuoto{color:var(--text-dim);font-style:italic;padding:20px;text-align:center}
 </style>
 </head>
@@ -252,19 +255,27 @@ async function carica(){
     </tr>`; };
   const tabella = righe => `<table><thead>${intestazione}</thead><tbody>${righe.map(({g, o, r}) => rigaHtml(g, o, r)).join('')}</tbody></table>`;
 
-  box.innerHTML = gruppi.map(g => {
-    // Righe di tutti gli ordini di questo cliente, appiattite in un'unica
-    // lista — con tanti codici si divide su 2 colonne affiancate così
-    // entrano tutti senza scorrere troppo (richiesta di Mauri, 29/09/2026).
-    const righeFlat = g.ordini.flatMap(o => o.righe.map(r => ({g, o, r})));
-    const meta = Math.ceil(righeFlat.length / 2);
-    const colonne = righeFlat.length > 6 ? [righeFlat.slice(0, meta), righeFlat.slice(meta)] : [righeFlat];
-    return `
-    <div class="gruppo-cliente">
-      <div class="intestazione-cliente">👥 ${esc(g.cliente)}</div>
-      <div class="colonne-cliente">${colonne.map(tabella).join('')}</div>
-    </div>`;
-  }).join('');
+  // Due sezioni: SALDATURA e STELLE (flag del codice nel magazzino, dalla 0009). Chi non e' flaggato e' saldatura.
+  const sezione = (tipo, titolo, classe) => {
+    const html = gruppi.map(g => {
+      // Righe di questo cliente per questa lavorazione, appiattite in un'unica lista — con tanti codici si
+      // divide su 2 colonne affiancate (richiesta di Mauri, 29/09/2026).
+      const righeFlat = g.ordini.flatMap(o => o.righe.filter(r => (r.lavorazione || 'SALDATURA') === tipo).map(r => ({g, o, r})));
+      if(!righeFlat.length) return '';
+      const meta = Math.ceil(righeFlat.length / 2);
+      const colonne = righeFlat.length > 6 ? [righeFlat.slice(0, meta), righeFlat.slice(meta)] : [righeFlat];
+      return `
+      <div class="gruppo-cliente">
+        <div class="intestazione-cliente">👥 ${esc(g.cliente)}</div>
+        <div class="colonne-cliente">${colonne.map(tabella).join('')}</div>
+      </div>`;
+    }).join('');
+    return html ? `<div class="sezione-lavorazione ${classe}">${titolo}</div>${html}` : '';
+  };
+  const saldatura = sezione('SALDATURA', '🔧 SALDATURA', 'saldatura');
+  const stelle = sezione('STELLE', '⭐ STELLE', 'stelle');
+  // Se non c'e' nessuna stella il LIVE resta come prima, senza titolo di sezione.
+  box.innerHTML = stelle ? saldatura + stelle : saldatura.replace(/<div class="sezione-lavorazione[^>]*>[^<]*<\/div>/, '');
 }
 carica();
 setInterval(carica, 20000);

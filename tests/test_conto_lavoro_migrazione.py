@@ -43,7 +43,7 @@ class TestModelliSqlite(unittest.TestCase):
             db.create_all(bind_key='conto_lavoro')              # solo per il test
             tabelle = set(inspect(db.engines['conto_lavoro']).get_table_names())
         self.assertEqual(tabelle, {m.__tablename__ for m in _modelli_cl()})
-        self.assertEqual(len(tabelle), 12)
+        self.assertGreaterEqual(len(tabelle), 12)   # il numero esatto cambia a ogni migrazione: conta l uguaglianza coi modelli sopra
 
 
 @unittest.skipUnless(PG_LOCALE, 'serve CL_TEST_PG_URL verso un Postgres LOCALE usa e getta')

@@ -43,10 +43,10 @@ from models import db, OrdineProduzione  # sola lettura, vedi eccezione document
 from blueprints.conto_lavoro.importa_articoli import analizza_file, crea_modello_xlsx
 from blueprints.conto_lavoro.importa_ordine import estrai_dati_ordine
 from blueprints.conto_lavoro.models import (ClAudit, ClArticoloCliente, ClCliente, ClDdt, ClFattura,
-                                            ClFotoArticolo, ClImpostazione, ClLotto, ClMovimento, ClOrdine,
+                                            ClArticoloLavorazione, ClFotoArticolo, ClImpostazione, ClLotto, ClMovimento, ClOrdine,
                                             ClOrdineRiga, ClSchemaVersion, TRACCIAMENTI, UDM, _adesso,
                                             ClRigaRevisione, ClAnomaliaRisolta, ClAnomalia,
-                                            ClTwDocumento, ClTwRiferimento, ClTwRiga)
+                                            ClTwDocumento, ClTwRiferimento, ClTwRiga, LAVORAZIONI)
 from blueprints.conto_lavoro.importa_documenti import estrai_documenti
 
 VERSIONE_MODULO = 'ordini'
@@ -64,6 +64,7 @@ VERSIONE_SCHEMA_RIGHE_MODIFICABILI = 4
 # 0005 (Mauri, 28/11/2026). Tabelle a parte: tutto il resto funziona anche
 # prima della 0005, solo queste funzioni rispondono 503 finché non c'è.
 VERSIONE_SCHEMA_ANOMALIE = 5
+VERSIONE_SCHEMA_LAVORAZIONE = 9       # cl_articolo_lavorazione: SALDATURA / STELLE per codice — dalla 0009
 VERSIONE_SCHEMA_TRIPLE_WATCH = 8      # cl_tw_*: DDT di vendita e fatture da PDF — dalla 0008
 VERSIONE_SCHEMA_ANOMALIE_ANGELO = 7   # cl_anomalia (0006) con tipo TEMPO/PREZZO (0007)
 STATI_ATTIVI = ('CONFERMATO', 'SOSPESO')   # ordini rilasciati: anche se sospesi restano in LIVE/magazzino
@@ -104,7 +105,9 @@ def _cancello_modulo():
     # deve regredire una funzione già in uso solo perché non è ancora stata
     # applicata la migrazione successiva).
     if request.path.startswith('/conto-lavoro/api/') and request.endpoint != 'conto_lavoro.api_stato':
-        if request.endpoint in ENDPOINT_SCHEMA_LIVE:
+        if request.endpoint == 'conto_lavoro.api_articolo_lavorazione':
+            richiesta = VERSIONE_SCHEMA_LAVORAZIONE
+        elif request.endpoint in ENDPOINT_SCHEMA_LIVE:
             richiesta = VERSIONE_SCHEMA_LIVE
         elif request.path.startswith(PREFISSI_SCHEMA_ORDINI):
             richiesta = VERSIONE_SCHEMA_RIGHE_MODIFICABILI
@@ -1755,6 +1758,34 @@ def api_triple_watch():
 
 
 # ── Monitor LIVE Conto lavoro ───────────────────────────────────────────────
+def _lavorazioni(articolo_ids):
+    """{articolo_id: 'SALDATURA'|'STELLE'}: chi non e' flaggato (o la 0009 manca ancora) e' SALDATURA."""
+    ids = list(articolo_ids)
+    if not ids or versione_schema() < VERSIONE_SCHEMA_LAVORAZIONE:
+        return {}
+    return dict(db.session.query(ClArticoloLavorazione.articolo_id, ClArticoloLavorazione.tipo)
+                .filter(ClArticoloLavorazione.articolo_id.in_(ids)).all())
+
+
+@cl_bp.put('/api/articoli/<int:aid>/lavorazione')
+def api_articolo_lavorazione(aid):
+    """Flag del magazzino: il codice e' di SALDATURA o di STELLE (il LIVE li separa)."""
+    a = db.session.get(ClArticoloCliente, aid) or abort(404)
+    tipo = str((request.get_json(silent=True) or {}).get('tipo') or '').upper()
+    if tipo not in LAVORAZIONI:
+        return jsonify(ok=False, error='Tipo di lavorazione non valido: SALDATURA oppure STELLE.'), 400
+    riga = db.session.get(ClArticoloLavorazione, aid)
+    prima = riga.tipo if riga else 'SALDATURA'
+    if riga:
+        riga.tipo, riga.aggiornato_il = tipo, _adesso()
+    else:
+        db.session.add(ClArticoloLavorazione(articolo_id=aid, tipo=tipo))
+    _audit('LAVORAZIONE_ARTICOLO', 'cl_articolo_cliente', aid, prima={'tipo': prima},
+           dopo={'codice': a.codice, 'tipo': tipo})
+    db.session.commit()
+    return jsonify(ok=True, tipo=tipo)
+
+
 @cl_bp.get('/api/live')
 def api_live():
     """
@@ -1780,6 +1811,7 @@ def api_live():
     mappa_prodotta = _prodotta_per_codici(r.articolo.codice for o in ordini for r in o.righe if r.articolo)
 
     revisioni = _revisioni(r.id for o in ordini for r in o.righe)
+    lavorazioni = _lavorazioni(articolo_ids)
     gruppi = {}
     for o in ordini:
         g = gruppi.setdefault(o.cliente_id, {'cliente_id': o.cliente_id,
@@ -1795,7 +1827,8 @@ def api_live():
                           'articolo_id': r.articolo_id, 'codice': codice, 'descrizione': r.descrizione,
                           'quantita': ordinata, 'quantita_prodotta': prodotta,
                           'quantita_evasa': float(r.quantita_evasa or 0),
-                          'saldo_da_produrre': saldo, 'pct': pct, 'ha_foto': r.articolo_id in con_foto})
+                          'saldo_da_produrre': saldo, 'pct': pct, 'ha_foto': r.articolo_id in con_foto,
+                          'lavorazione': lavorazioni.get(r.articolo_id, 'SALDATURA')})
         g['ordini'].append({'id': o.id, 'numero_ordine': o.numero_ordine, 'rif_cliente': o.rif_cliente,
                             'sospeso': o.stato == 'SOSPESO', 'righe': righe})
     return jsonify(sorted(gruppi.values(), key=lambda g: g['cliente']))
@@ -1843,6 +1876,7 @@ def api_magazzino():
         con_foto = {aid for (aid,) in db.session.query(ClFotoArticolo.articolo_id)
                    .filter(ClFotoArticolo.articolo_id.in_(articolo_ids)).all()}
 
+    lavorazioni = _lavorazioni(articolo_ids)
     # Vedi _prodotta_per_codici: una sola query invece di una per articolo.
     mappa_prodotta = _prodotta_per_codici(a.codice for a in articoli)
 
@@ -1855,5 +1889,6 @@ def api_magazzino():
         g['articoli'].append({'articolo_id': a.id, 'codice': a.codice, 'descrizione': a.descrizione, 'udm': a.udm,
                               'giacenza': float(giacenze.get(a.id, 0) or 0), 'quantita_ordinata': ordinata,
                               'quantita_prodotta': prodotta, 'quantita_evasa': float(evase.get(a.id, 0) or 0),
-                              'saldo_da_produrre': round(ordinata - prodotta, 3), 'ha_foto': a.id in con_foto})
+                              'saldo_da_produrre': round(ordinata - prodotta, 3), 'ha_foto': a.id in con_foto,
+                              'lavorazione': lavorazioni.get(a.id, 'SALDATURA')})
     return jsonify(sorted(gruppi.values(), key=lambda g: g['cliente']))
