@@ -29,7 +29,8 @@
     righe); 2) <b>✅ Conferma importazione</b> crea l'ordine in BOZZA e i codici che il cliente non aveva ancora;
     3) aprendo l'ordine si controllano righe e quantità e si preme <b>✅ Conferma ordine</b>: da quel momento è
     rilasciato e compare nel riepilogo e nel LIVE; 4) un ordine confermato si può <b>⏸ sospendere</b> e riattivare,
-    e ogni codice si può segnalare <b>🔁 da revisionare</b>. I codici nuovi a mano, fuori dal PDF, li crea solo Angelo.
+    e ogni codice si può segnalare <b>🔁 da revisionare</b>; 5) se le consegne vanno su più mesi (es. 2 pz il 30/11, il resto a dicembre) segnalalo con
+    <b>📅 Ordine PLURIMENSILE</b>, al caricamento o aprendo l'ordine: solo così il Triple Watch permette di fatturare a fine mese il consegnato del mese. I codici nuovi a mano, fuori dal PDF, li crea solo Angelo.
     <b>Ordine urgente</b> non ancora in Zucchetti: <b>✍️ Nuovo ordine a mano</b> (solo Angelo) — quando poi si importa il PDF
     con lo stesso numero, si aggancia all'ordine già inserito senza duplicarlo.
   </div>
@@ -57,6 +58,16 @@
     <h3>📄 Importa ordine cliente da PDF</h3>
     <input type="file" id="ord-file" accept=".pdf" onchange="document.getElementById('ord-esito').innerHTML='';document.getElementById('btn-ord-conferma').disabled=true">
     <div id="ord-esito" style="font-size:12px;margin-top:10px;max-height:400px;overflow:auto"></div>
+    <div class="pluri-box" style="margin-top:12px;border:1px solid #6c3fc5;border-radius:8px;padding:10px 12px;background:rgba(108,63,197,.08)">
+      <label style="font-size:13px;font-weight:800;display:flex;gap:8px;align-items:center;cursor:pointer">
+        <input type="checkbox" id="ord-pluri" onchange="document.getElementById('ord-pluri-nota-box').style.display=this.checked?'block':'none'">
+        📅 Ordine PLURIMENSILE — consegne su più mesi, si fattura a fine mese il consegnato del mese</label>
+      <div id="ord-pluri-nota-box" style="display:none;margin-top:6px">
+        <label class="modal-label">Perché? (obbligatorio)</label>
+        <input class="modal-input" id="ord-pluri-nota" maxlength="500" placeholder="es. 2 pz il 30/11, il resto a dicembre">
+      </div>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px">Senza questa segnalazione il Triple Watch dice <b>NON FATTURARE</b> finché ordine e DDT non coincidono.</div>
+    </div>
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeModal('modalImportOrdine')">Chiudi</button>
       <button class="btn btn-ghost" onclick="importaOrdine(false)">🔍 Anteprima</button>
@@ -73,6 +84,7 @@
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeModal('modalOrdine')">Chiudi</button>
       <button class="btn btn-ghost" id="btn-ord-elimina" onclick="eliminaOrdineAperto()">🗑️ Elimina ordine</button>
+      <button class="btn btn-ghost" id="btn-ord-pluri" onclick="plurimensileOrdineAperto()" style="border-color:#6c3fc5">📅 Segna plurimensile</button>
       <button class="btn btn-ghost" id="btn-ord-sospendi" onclick="sospendiOrdineAperto()">⏸ Sospendi ordine</button>
       <button class="btn btn-primary" id="btn-ord-conferma-apertura" onclick="confermaOrdineAperto()">✅ Conferma ordine</button>
     </div>
@@ -97,6 +109,16 @@
     <label style="font-size:12px;display:flex;gap:6px;align-items:center;margin-top:10px">
       <input type="checkbox" id="m-conferma" checked> Conferma subito l'ordine (rilasciato: compare nel riepilogo e nel LIVE)</label>
     <label class="modal-label">Note</label><input class="modal-input" id="m-note" maxlength="500">
+    <div class="pluri-box" style="margin-top:12px;border:1px solid #6c3fc5;border-radius:8px;padding:10px 12px;background:rgba(108,63,197,.08)">
+      <label style="font-size:13px;font-weight:800;display:flex;gap:8px;align-items:center;cursor:pointer">
+        <input type="checkbox" id="m-pluri" onchange="document.getElementById('m-pluri-nota-box').style.display=this.checked?'block':'none'">
+        📅 Ordine PLURIMENSILE — consegne su più mesi, si fattura a fine mese il consegnato del mese</label>
+      <div id="m-pluri-nota-box" style="display:none;margin-top:6px">
+        <label class="modal-label">Perché? (obbligatorio)</label>
+        <input class="modal-input" id="m-pluri-nota" maxlength="500" placeholder="es. 2 pz il 30/11, il resto a dicembre">
+      </div>
+      <div style="font-size:11px;color:var(--text-dim);margin-top:4px">Senza questa segnalazione il Triple Watch dice <b>NON FATTURARE</b> finché ordine e DDT non coincidono.</div>
+    </div>
     <div id="m-esito" style="font-size:12px;color:#c0392b;min-height:16px;margin-top:6px"></div>
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeModal('modalManuale')">Annulla</button>
@@ -121,11 +143,19 @@ async function chiama(url, metodo, corpo){
 }
 
 // Visto del Triple Watch: ✅ quando ordine, DDT di vendita e fattura tornano tutti e tre
+const SEMAFORO = {VERDE: ['🟢', '#1a9e5c'], GIALLO: ['🟡', '#e0a800'], ROSSO: ['🔴', '#e74c3c'], GRIGIO: ['⚪', 'var(--text-dim)']};
 function vistoTw(x, o){
   const link = `/conto-lavoro/triple-watch?ordine=${encodeURIComponent(o.numero_ordine)}`;
   if(!x) return '<span style="color:var(--text-dim)">—</span>';
+  if(x.fatturazione){
+    const f = x.fatturazione, s = SEMAFORO[f.semaforo] || SEMAFORO.GRIGIO;
+    const dif = (f.fatture_difformi || []).length && f.codice !== 'FATTURA_DIFFORME' ? ' · ⚠️ fattura difforme' : '';
+    return `<a href="${link}" onclick="event.stopPropagation()" title="${esc([f.titolo, ...f.motivi].join(' — '))}"
+              style="text-decoration:none;color:${s[1]};font-weight:800;white-space:nowrap">${s[0]} ${esc(f.titolo.split(':')[0].split(' — ')[0])}${dif}</a>`;
+  }
   const v = {COMPLETO: ['✅', '#1a9e5c', 'Ordine, DDT e fattura tornano'], PARZIALE: ['🟡', '#e0a800', 'Spedito in parte'],
-             DA_FATTURARE: ['🟡', '#e0a800', 'DDT da fatturare'], NESSUN_DDT: ['⚪', 'var(--text-dim)', 'Nessun DDT']}[x.esito];
+             DA_FATTURARE: ['🟡', '#e0a800', 'DDT da fatturare'], NESSUN_DDT: ['⚪', 'var(--text-dim)', 'Nessun DDT'],
+             DIFFORME: ['⚠️', '#e74c3c', 'Fattura difforme']}[x.esito] || ['⚪', 'var(--text-dim)', x.esito];
   return `<a href="${link}" onclick="event.stopPropagation()" title="${v[2]}: DDT ${x.ddt.map(d => d.numero).join(', ') || '—'} · fatture ${x.fatture.map(f => f.numero).join(', ') || '—'}"
             style="text-decoration:none;color:${v[1]};font-weight:800;white-space:nowrap">${v[0]} ${x.esito === 'COMPLETO' ? 'Visto' : v[2]}</a>`;
 }
@@ -143,7 +173,8 @@ async function caricaOrdini(){
     <tr style="cursor:pointer" onclick="apriOrdine(${o.id})">
       <td><b>${esc(o.numero_ordine)}</b></td><td>${esc(o.rif_cliente) || '—'}</td>
       <td>${esc(o.cliente)}</td><td>${esc(o.data_documento) || '—'}</td>
-      <td><span style="color:${BADGE_STATO[o.stato] || '#999'};font-weight:700">${esc(o.stato)}</span></td>
+      <td><span style="color:${BADGE_STATO[o.stato] || '#999'};font-weight:700">${esc(o.stato)}</span>${o.plurimensile
+          ? ` <span title="Plurimensile: ${esc(o.plurimensile.nota)}" style="font-size:11px;color:#b39dff;font-weight:800">📅 PLURIMENSILE</span>` : ''}</td>
       <td>${vistoTw(TW[o.id], o)}</td>
       <td>${esc(o.filename)}</td>
       <td>${o.movimentato
@@ -161,10 +192,16 @@ async function eliminaOrdineLista(id){
   caricaOrdini();
 }
 
+function resetPluri(pre){
+  document.getElementById(pre + '-pluri').checked = false;
+  document.getElementById(pre + '-pluri-nota').value = '';
+  document.getElementById(pre + '-pluri-nota-box').style.display = 'none';
+}
 function apriImportOrdine(){
   document.getElementById('ord-file').value = '';
   document.getElementById('ord-esito').innerHTML = '';
   document.getElementById('btn-ord-conferma').disabled = true;
+  resetPluri('ord');
   openModal('modalImportOrdine');
 }
 
@@ -178,6 +215,11 @@ async function importaOrdine(conferma){
   fd.append('file', file);
   if(ultimaAnteprimaOrdine && ultimaAnteprimaOrdine.cliente_id) fd.append('cliente_id', ultimaAnteprimaOrdine.cliente_id);
   fd.append('conferma', conferma ? 'true' : 'false');
+  if(conferma && document.getElementById('ord-pluri').checked){
+    const nota = document.getElementById('ord-pluri-nota').value.trim();
+    if(!nota){ esito.innerHTML = '<span style="color:#c0392b">Scrivi perché l\'ordine è plurimensile.</span>'; document.getElementById('ord-pluri-nota').focus(); return; }
+    fd.append('plurimensile', 'true'); fd.append('nota_plurimensile', nota);
+  }
   esito.innerHTML = conferma ? 'Importazione in corso…' : 'Lettura del PDF…';
   let d;
   try{ d = await (await fetch('/conto-lavoro/api/ordini/importa', {method:'POST', body: fd})).json(); }
@@ -223,6 +265,9 @@ async function apriOrdine(id){
       Rif. n. cliente: <b>${esc(d.rif_cliente) || '—'}</b> · Data: ${esc(d.data_documento) || '—'} ·
       Stato: <span style="color:${BADGE_STATO[d.stato] || '#999'};font-weight:700">${esc(d.stato)}</span>
     </div>
+    ${d.plurimensile ? `<div style="font-size:12px;margin:-2px 0 10px;padding:8px 10px;border:1px solid #6c3fc5;border-radius:8px;background:rgba(108,63,197,.12)">
+      📅 <b>PLURIMENSILE</b>: ${esc(d.plurimensile.nota)} <span style="color:var(--text-dim)">— segnalato da ${esc(d.plurimensile.segnalato_da)} il ${esc(d.plurimensile.il)}.
+      Si fattura a fine mese il consegnato del mese.</span></div>` : ''}
     <table class="mon-table" style="width:100%"><thead><tr>
         <th>Codice</th><th>Descrizione</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo da produrre</th><th></th>
       </tr></thead>
@@ -281,6 +326,7 @@ async function apriOrdine(id){
   const bs = document.getElementById('btn-ord-sospendi');
   bs.style.display = (d.stato === 'CONFERMATO' || d.stato === 'SOSPESO') ? '' : 'none';
   bs.textContent = d.stato === 'SOSPESO' ? '▶ Riattiva ordine' : '⏸ Sospendi ordine';
+  document.getElementById('btn-ord-pluri').textContent = d.plurimensile ? '📅 Togli plurimensile' : '📅 Segna plurimensile';
   openModal('modalOrdine');
   CATALOGO_ORDINE_APERTO = await chiama('/conto-lavoro/api/articoli?cliente_id=' + d.cliente_id + '&tutti=1');
   if(!Array.isArray(CATALOGO_ORDINE_APERTO)) CATALOGO_ORDINE_APERTO = [];
@@ -415,6 +461,7 @@ async function apriOrdineManuale(){
   document.getElementById('m-righe').innerHTML = '';
   document.getElementById('m-esito').textContent = '';
   document.getElementById('m-conferma').checked = true;
+  resetPluri('m');
   aggiungiRigaManuale();
   openModal('modalManuale');
 }
@@ -443,9 +490,11 @@ async function salvaOrdineManuale(){
     numero_ordine: document.getElementById('m-numero').value.trim(), rif_cliente: document.getElementById('m-rif').value.trim(),
     data_documento: document.getElementById('m-data').value, note: document.getElementById('m-note').value,
     conferma_subito: document.getElementById('m-conferma').checked,
+    plurimensile: document.getElementById('m-pluri').checked, nota_plurimensile: document.getElementById('m-pluri-nota').value.trim(),
     righe: [...document.querySelectorAll('#m-righe tr')].map(tr => ({codice: tr.querySelector('.m-codice').value.trim(),
       descrizione: tr.querySelector('.m-descr').value.trim(), quantita: tr.querySelector('.m-qta').value})).filter(r => r.codice)};
   const esito = document.getElementById('m-esito');
+  if(corpo.plurimensile && !corpo.nota_plurimensile){ esito.textContent = "Scrivi perché l'ordine è plurimensile."; return; }
   let d = await chiama('/conto-lavoro/api/ordini/manuale', 'POST', corpo);
   if(!d.ok && d.angelo === false){
     const pin = prompt('Solo Angelo può inserire un ordine a mano.\nPIN di Angelo:');
@@ -457,6 +506,23 @@ async function salvaOrdineManuale(){
   if(!d.ok){ esito.textContent = '❌ ' + (d.error || 'Errore'); return; }
   closeModal('modalManuale');
   showToast('✅ Ordine ' + d.ordine.numero_ordine + ' salvato' + (d.codici_creati.length ? ` (${d.codici_creati.length} codici nuovi)` : ''));
+  caricaOrdini();
+}
+
+// Ordine PLURIMENSILE: si fattura a fine mese il consegnato del mese (Triple Watch, Mauri 02/12/2026)
+async function plurimensileOrdineAperto(){
+  if(!ordineAperto) return;
+  const attiva = !ordineAperto.plurimensile;
+  let nota = '';
+  if(attiva){
+    nota = prompt("Perché l'ordine è PLURIMENSILE? (es. 2 pz il 30/11, il resto a dicembre)", '');
+    if(nota === null) return;
+    if(!nota.trim()){ showToast('❌ Serve il motivo'); return; }
+  } else if(!confirm("Togliere la segnalazione PLURIMENSILE? Da adesso si potrà fatturare solo quando ordine e DDT coincidono.")) return;
+  const d = await chiama('/conto-lavoro/api/ordini/' + ordineAperto.id + '/plurimensile', 'PUT', {plurimensile: attiva, nota});
+  if(!d.ok){ showToast('❌ ' + (d.error || 'Errore')); return; }
+  showToast(attiva ? '📅 Ordine segnalato plurimensile' : 'Segnalazione plurimensile tolta');
+  apriOrdine(ordineAperto.id);
   caricaOrdini();
 }
 

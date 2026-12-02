@@ -6,11 +6,21 @@
   .tw-esito.COMPLETO{background:#0f3d26;color:#5fe3a1;border:1px solid #1a9e5c}
   .tw-esito.PARZIALE{background:#3d2a00;color:#ffc94d;border:1px solid #e0a800}
   .tw-esito.DA_FATTURARE{background:#3d2a00;color:#ffc94d;border:1px solid #e0a800}
+  .tw-esito.DIFFORME{background:#3a1010;color:#ff8a8a;border:1px solid #c0392b}
   .tw-esito.NESSUN_DDT{background:#3a1010;color:#ff8a8a;border:1px solid #c0392b}
   .tw-doc{display:inline-block;margin:2px 4px 2px 0;padding:3px 7px;border-radius:5px;background:var(--dark3,#132a42);
     font-size:12px;cursor:pointer;white-space:nowrap}
   .tw-doc small{color:var(--text-dim)}
   .tw-doc.nofat{border:1px solid #e0a800}
+  .tw-sem{display:inline-block;padding:4px 9px;border-radius:7px;font-size:12px;font-weight:900;line-height:1.25}
+  .tw-sem.VERDE{background:#0f3d26;color:#5fe3a1;border:1px solid #1a9e5c}
+  .tw-sem.GIALLO{background:#3d2a00;color:#ffc94d;border:1px solid #e0a800}
+  .tw-sem.ROSSO{background:#3a1010;color:#ff8a8a;border:2px solid #e74c3c}
+  .tw-sem.GRIGIO{background:transparent;color:var(--text-dim);border:1px solid var(--border)}
+  .tw-motivi{font-size:11px;color:var(--text-dim);margin-top:4px;line-height:1.35}
+  .tw-motivi b{color:inherit}
+  .tw-doc.difforme{border:2px solid #e74c3c}
+  .tw-pluri{display:inline-block;margin-top:3px;font-size:10px;font-weight:800;color:#b39dff;border:1px solid #6c3fc5;border-radius:4px;padding:1px 5px}
   .tw-drop{border:2px dashed var(--border);border-radius:10px;padding:16px;text-align:center;color:var(--text-dim)}
 </style>
 <div class="page-toolbar">
@@ -41,6 +51,11 @@
   Si caricano i PDF di Zucchetti (anche tanti insieme, anche un unico PDF con tutte le fatture del mese): il programma legge
   numero, data, cliente e i documenti richiamati (<i>Ns. doc.(ORDCL)</i> sul DDT, il DDT sulla fattura) e li aggancia da solo.
 </p>
+<div class="mon-section" style="padding:10px 14px;margin:-4px 0 12px;font-size:12px;border-left:4px solid #6c3fc5">
+  <b>Regola di fatturazione:</b> si fattura solo se <b>ordine e DDT coincidono</b> (🟢 FATTURABILE). Consegna parziale = 🔴 <b>NON FATTURARE</b>,
+  salvo ordine <b>📅 PLURIMENSILE</b> segnalato (dalla pagina Ordini): allora 🟡 si fattura a fine mese solo il consegnato del mese, e
+  all'ultima consegna 🟢 a saldo. Dopo aver caricato la fattura, se non ha gli stessi codici e pezzi dei DDT che richiama: ⚠️ <b>FATTURA DIFFORME</b>.
+</div>
 {% endif %}
 
 <div class="mon-section" style="padding:14px;margin-bottom:16px">
@@ -73,6 +88,11 @@
       <option value="">Tutti</option><option value="NESSUN_DDT">🔴 Nessun DDT</option>
       <option value="DA_FATTURARE">🟡 DDT da fatturare</option><option value="PARZIALE">🟡 Spedito in parte</option>
       <option value="COMPLETO">✅ Visto (tutto torna)</option></select></div>
+  <div id="box-sem"><label class="modal-label" style="margin:0">Fatturazione</label>
+    <select class="modal-input" id="f-sem" onchange="disegna()" style="width:200px">
+      <option value="">Tutte</option><option value="VERDE">🟢 Fatturabile / fatturato</option>
+      <option value="GIALLO">🟡 Fatturabile parziale (plurimensile)</option><option value="ROSSO">🔴 Non fatturare</option>
+      <option value="DIFFORME">⚠️ Fattura difforme</option><option value="GRIGIO">⚪ Niente da fatturare</option></select></div>
   <div><label class="modal-label" style="margin:0">Cerca</label>
     <input class="modal-input" id="f-ordine" oninput="disegna()" placeholder="numero ordine, DDT, fattura o codice" style="width:260px"></div>
   <div id="tw-conteggi" style="margin-left:auto;font-size:12px;color:var(--text-dim)"></div>
@@ -96,13 +116,14 @@
 {% block scripts %}
 const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ETICHETTE = {COMPLETO: '✅ Visto: tutto torna', PARZIALE: '🟡 Spedito in parte', DA_FATTURARE: '🟡 DDT da fatturare',
-                   NESSUN_DDT: '🔴 Nessun DDT'};
+                   NESSUN_DDT: '🔴 Nessun DDT', DIFFORME: '⚠️ Fattura difforme'};
 let QUADRO = {ordini: [], ddt_tutti: [], fatture_tutte: [], ddt_senza_ordine: [], fatture_senza_abbinamento: []};
 let VISTA = {{ ({'ddt': 'ddt', 'fatture': 'fatture'}.get(modo, 'ordini'))|tojson }};
 function vista(b){
   VISTA = b.dataset.vista;
   document.querySelectorAll('.tw-tab').forEach(x => x.className = 'btn tw-tab ' + (x === b ? 'btn-primary' : 'btn-ghost'));
   document.getElementById('box-esito').style.display = VISTA === 'ordini' ? '' : 'none';
+  document.getElementById('box-sem').style.display = VISTA === 'ordini' ? '' : 'none';
   disegna();
 }
 const righeHtml = r => `<details><summary style="cursor:pointer;font-size:12px">${r.length} righe</summary>
@@ -212,9 +233,20 @@ async function caricaQuadro(){
   disegna();
 }
 
-const docHtml = (x, tipo) => `<span class="tw-doc ${tipo === 'DDT' && !x.fatturato ? 'nofat' : ''}" onclick="apriDoc(${x.id})"
-    title="${tipo === 'DDT' && !x.fatturato ? 'DDT non ancora fatturato' : 'Apri il documento'}">
-    ${tipo === 'DDT' ? '🚚' : '🧾'} <b>${esc(x.numero)}</b> <small>${esc(x.data)}</small>${x.importo != null ? ' · ' + euro(x.importo) : ''}</span>`;
+const difforme = x => x.controllo && x.controllo.esito === 'DIFFORME';
+const docHtml = (x, tipo) => `<span class="tw-doc ${tipo === 'DDT' && !x.fatturato ? 'nofat' : ''} ${difforme(x) ? 'difforme' : ''}" onclick="apriDoc(${x.id})"
+    title="${difforme(x) ? esc('FATTURA DIFFORME — ' + x.controllo.differenze.join(' · ')) : (tipo === 'DDT' && !x.fatturato ? 'DDT non ancora fatturato' : 'Apri il documento')}">
+    ${tipo === 'DDT' ? '🚚' : (difforme(x) ? '⚠️🧾' : '🧾')} <b>${esc(x.numero)}</b> <small>${esc(x.data)}</small>${x.importo != null ? ' · ' + euro(x.importo) : ''}</span>`;
+const SEM_ICONA = {VERDE: '🟢', GIALLO: '🟡', ROSSO: '🔴', GRIGIO: '⚪'};
+function fatturazioneHtml(o){
+  const f = o.fatturazione;
+  if(!f) return '';
+  const motivi = f.motivi.length ? `<div class="tw-motivi">${f.motivi.map(esc).join('<br>')}</div>` : '';
+  const mesi = f.mesi.length ? `<div class="tw-motivi" style="color:#e9ecef">${f.mesi.map(m =>
+      `📅 <b>${esc(m.nome)}</b>: DDT ${m.ddt.map(esc).join(', ')} — ${m.righe.map(esc).join(', ')}`).join('<br>')}</div>` : '';
+  const dif = (f.fatture_difformi || []).map(x => `<div class="tw-motivi" style="color:#ff8a8a">⚠️ <b>Fattura ${esc(x.numero)} DIFFORME</b>: ${x.differenze.map(esc).join('; ')}</div>`).join('');
+  return `<span class="tw-sem ${f.semaforo}">${SEM_ICONA[f.semaforo] || ''} ${esc(f.titolo)}</span>${motivi}${mesi}${dif}`;
+}
 
 function disegnaDdt(q){
   const lista = QUADRO.ddt_tutti.filter(d => cerca([d.numero, d.cliente, ...d.ordini_rif, ...d.ordini, ...d.fatture,
@@ -237,11 +269,14 @@ function disegnaFatture(q){
   document.getElementById('tw-conteggi').innerHTML = `${lista.length} fatture · totale ${euro(tot)}`;
   document.getElementById('tw-orfani').innerHTML = '';
   document.getElementById('tw-quadro').innerHTML = lista.length ? `<div class="mon-section" style="padding:10px 14px;overflow-x:auto">
-    <table class="mon-table" style="width:100%"><thead><tr><th>Fattura</th><th>Data</th><th>Cliente</th><th>Importo</th><th>DDT richiamati</th><th>Ordini</th><th>Pezzi</th><th>Righe</th></tr></thead>
+    <table class="mon-table" style="width:100%"><thead><tr><th>Fattura</th><th>Data</th><th>Cliente</th><th>Importo</th><th>DDT richiamati</th><th>Ordini</th><th>Pezzi</th><th>Righe</th><th>Controllo con i DDT</th></tr></thead>
     <tbody>${lista.map(f => `<tr>
       <td>${docHtml(f, 'FATTURA')}</td><td>${esc(f.data)}</td><td>${esc(f.cliente)}</td><td><b>${euro(f.importo)}</b></td>
       <td style="font-size:12px">${f.ddt_rif.map(n => `${esc(n)} ${f.ddt_trovati.includes(n) ? '✅' : '<span title="DDT non ancora caricato">❔</span>'}`).join(' · ') || '—'}</td>
       <td>${f.ordini.map(esc).join(', ') || '—'}</td><td><b>${f.pezzi}</b></td><td>${righeHtml(f.righe)}</td>
+      <td style="font-size:12px">${!f.controllo ? '' : f.controllo.esito === 'OK' ? '<span style="color:#1a9e5c;font-weight:800">✅ coincide</span>'
+        : f.controllo.esito === 'DIFFORME' ? `<span style="color:#ff8a8a;font-weight:800">⚠️ DIFFORME</span><div class="tw-motivi">${f.controllo.differenze.map(esc).join('<br>')}</div>`
+        : `<span style="color:var(--text-dim)">— ${esc(f.controllo.differenze[0] || 'non verificabile')}</span>`}</td>
     </tr>`).join('')}</tbody></table>
     <div style="font-size:11px;color:var(--text-dim);margin-top:6px">✅ DDT già caricato · ❔ DDT non ancora caricato: caricandolo si aggancia da solo</div></div>`
     : '<div class="mon-section" style="padding:16px;color:var(--text-dim)">Nessuna fattura caricata.</div>';
@@ -252,16 +287,21 @@ function disegna(){
   if(VISTA === 'ddt') return disegnaDdt(q);
   if(VISTA === 'fatture') return disegnaFatture(q);
   const esitoF = document.getElementById('f-esito').value;
+  const semF = document.getElementById('f-sem').value;
   const ordF = q;
-  const lista = QUADRO.ordini.filter(o => (!esitoF || o.esito === esitoF) && cerca([o.numero_ordine, o.cliente, ...o.ddt.map(x => x.numero), ...o.fatture.map(x => x.numero)].join(' '), ordF));
+  const okSem = o => !semF || (semF === 'DIFFORME' ? (o.fatturazione && (o.fatturazione.fatture_difformi || []).length)
+                                                 : (o.fatturazione && o.fatturazione.semaforo === semF));
+  const lista = QUADRO.ordini.filter(o => (!esitoF || o.esito === esitoF) && okSem(o) && cerca([o.numero_ordine, o.cliente, ...o.ddt.map(x => x.numero), ...o.fatture.map(x => x.numero)].join(' '), ordF));
   const conta = k => QUADRO.ordini.filter(o => o.esito === k).length;
+  const contaSem = k => QUADRO.ordini.filter(o => o.fatturazione && o.fatturazione.semaforo === k).length;
   document.getElementById('tw-conteggi').innerHTML =
-    `✅ ${conta('COMPLETO')} · 🟡 ${conta('DA_FATTURARE') + conta('PARZIALE')} · 🔴 ${conta('NESSUN_DDT')}`;
+    `Fatturazione: 🟢 ${contaSem('VERDE')} · 🟡 ${contaSem('GIALLO')} · 🔴 ${contaSem('ROSSO')}`;
   document.getElementById('tw-quadro').innerHTML = lista.length ? `<div class="mon-section" style="padding:10px 14px;overflow-x:auto">
     <table class="mon-table" style="width:100%"><thead><tr>
-      <th>Ordine cliente</th><th>Cliente</th><th>Visti</th><th>Spedito / ordinato</th><th>🚚 DDT di vendita</th><th>🧾 Fatture</th><th>Esito</th></tr></thead>
+      <th>Ordine cliente</th><th>Cliente</th><th>Visti</th><th>Spedito / ordinato</th><th>🚚 DDT di vendita</th><th>🧾 Fatture</th><th>Esito</th><th style="min-width:240px">💶 Fatturazione</th></tr></thead>
     <tbody>${lista.map(o => `<tr>
-      <td><b>${esc(o.numero_ordine)}</b><div style="font-size:10px;color:var(--text-dim)">${esc(o.data)}${o.rif_cliente ? ' · rif. ' + esc(o.rif_cliente) : ''}${o.stato === 'SOSPESO' ? ' · ⏸ sospeso' : ''}</div></td>
+      <td><b>${esc(o.numero_ordine)}</b><div style="font-size:10px;color:var(--text-dim)">${esc(o.data)}${o.rif_cliente ? ' · rif. ' + esc(o.rif_cliente) : ''}${o.stato === 'SOSPESO' ? ' · ⏸ sospeso' : ''}</div>
+        ${o.plurimensile ? `<span class="tw-pluri" title="${esc(o.plurimensile.nota)}">📅 PLURIMENSILE</span>` : ''}</td>
       <td>${esc(o.cliente)}</td>
       <td style="white-space:nowrap;font-size:12px" title="Ordine · DDT di vendita · Fattura">
         <span style="color:#1a9e5c">✔ Ord.</span>
@@ -271,6 +311,7 @@ function disegna(){
       <td>${o.ddt.map(x => docHtml(x, 'DDT')).join('') || '<span style="color:var(--text-dim)">—</span>'}</td>
       <td>${o.fatture.map(x => docHtml(x, 'FATTURA')).join('') || '<span style="color:var(--text-dim)">—</span>'}</td>
       <td><span class="tw-esito ${o.esito}">${ETICHETTE[o.esito]}</span></td>
+      <td>${fatturazioneHtml(o)}</td>
     </tr>`).join('')}</tbody></table></div>` : '<div class="mon-section" style="padding:16px;color:var(--text-dim)">Nessun ordine con questi filtri.</div>';
 
   const od = QUADRO.ddt_senza_ordine, of = QUADRO.fatture_senza_abbinamento;
@@ -310,6 +351,9 @@ if(parCarica){
   if(b){ b.style.boxShadow = '0 0 0 3px #ffd84d'; b.focus(); }
 }
 if(parOrdine && document.getElementById('f-ordine')) document.getElementById('f-ordine').value = parOrdine;
-if(VISTA !== 'ordini' && document.getElementById('box-esito')) document.getElementById('box-esito').style.display = 'none';
+if(VISTA !== 'ordini' && document.getElementById('box-esito')){
+  document.getElementById('box-esito').style.display = 'none';
+  document.getElementById('box-sem').style.display = 'none';
+}
 if(document.getElementById('tw-quadro')){ caricaClienti(); caricaQuadro(); }
 {% endblock %}

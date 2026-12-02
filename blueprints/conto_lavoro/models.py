@@ -106,6 +106,18 @@ class ClArticoloLavorazione(db.Model):
     __table_args__ = (db.CheckConstraint("tipo IN ('SALDATURA','STELLE')", name='ck_cl_articolo_lavorazione_tipo'),)
 
 
+class ClOrdinePlurimensile(db.Model):
+    """Ordine PLURIMENSILE (dalla 0010): si fattura a fine mese per il consegnato del mese anche se
+    la consegna e' parziale. Un ordine senza riga qui non e' plurimensile. Ogni cambio va in cl_audit."""
+    __bind_key__ = BIND
+    __tablename__ = 'cl_ordine_plurimensile'
+    ordine_id = db.Column(db.Integer, db.ForeignKey('cl_ordine.id', ondelete='CASCADE'), primary_key=True)
+    attivo = db.Column(db.Boolean, nullable=False, default=True)
+    nota = db.Column(db.Text, nullable=False, default='')
+    segnalato_da = db.Column(db.String(80), nullable=False, default='')
+    aggiornato_il = db.Column(db.DateTime(timezone=True), nullable=False, default=_adesso)
+
+
 class ClFotoArticolo(db.Model):
     """Foto di riferimento (com'è fatto il pezzo) per un codice articolo
     cliente — stesso pattern di FotoArticolo in IronProduction: base64 nel
