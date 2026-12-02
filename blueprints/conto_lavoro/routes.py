@@ -46,7 +46,8 @@ from blueprints.conto_lavoro.models import (ClAudit, ClArticoloCliente, ClClient
                                             ClArticoloLavorazione, ClFotoArticolo, ClImpostazione, ClLotto, ClMovimento, ClOrdine,
                                             ClOrdineRiga, ClSchemaVersion, TRACCIAMENTI, UDM, _adesso,
                                             ClRigaRevisione, ClAnomaliaRisolta, ClAnomalia,
-                                            ClTwDocumento, ClTwRiferimento, ClTwRiga, LAVORAZIONI)
+                                            ClTwDocumento, ClTwRiferimento, ClTwRiga, LAVORAZIONI,
+                                            ClOrdinePlurimensile)
 from blueprints.conto_lavoro.importa_documenti import estrai_documenti
 
 VERSIONE_MODULO = 'ordini'
@@ -67,6 +68,7 @@ VERSIONE_SCHEMA_ANOMALIE = 5
 VERSIONE_SCHEMA_LAVORAZIONE = 9       # cl_articolo_lavorazione: SALDATURA / STELLE per codice — dalla 0009
 VERSIONE_SCHEMA_TRIPLE_WATCH = 8      # cl_tw_*: DDT di vendita e fatture da PDF — dalla 0008
 VERSIONE_SCHEMA_ANOMALIE_ANGELO = 7   # cl_anomalia (0006) con tipo TEMPO/PREZZO (0007)
+VERSIONE_SCHEMA_PLURIMENSILE = 10     # cl_ordine_plurimensile: fatturazione mese per mese — dalla 0010
 STATI_ATTIVI = ('CONFERMATO', 'SOSPESO')   # ordini rilasciati: anche se sospesi restano in LIVE/magazzino
 VERSIONE_SCHEMA_RICHIESTA = VERSIONE_SCHEMA_BASE  # compatibilità: usato dal cancello e dal tile "Clienti e articoli"
 PREFISSI_SCHEMA_ORDINI = ('/conto-lavoro/api/ordini', '/conto-lavoro/api/impostazioni', '/conto-lavoro/api/fatture',
@@ -729,13 +731,56 @@ def _schema_anomalie_mancante():
     return None
 
 
-def _ordine_dict(o, con_righe=False, mappa_prodotta=None):
+def _plurimensili(ordine_ids):
+    """{ordine_id: ClOrdinePlurimensile} degli ordini segnalati PLURIMENSILI — vuoto prima della 0010."""
+    ordine_ids = [i for i in ordine_ids if i]
+    if not ordine_ids or versione_schema() < VERSIONE_SCHEMA_PLURIMENSILE:
+        return {}
+    return {p.ordine_id: p for p in ClOrdinePlurimensile.query.filter(ClOrdinePlurimensile.ordine_id.in_(ordine_ids),
+                                                                       ClOrdinePlurimensile.attivo.is_(True)).all()}
+
+
+def _plurimensile_dict(p):
+    if not p:
+        return None
+    return {'nota': p.nota, 'segnalato_da': p.segnalato_da,
+            'il': p.aggiornato_il.strftime('%d/%m/%Y %H:%M') if p.aggiornato_il else ''}
+
+
+def _imposta_plurimensile(o, attivo, nota, chi):
+    """Attiva/disattiva la segnalazione PLURIMENSILE di un ordine (nota obbligatoria per attivarla).
+    Va chiamata dentro una transazione: scrive anche cl_audit. Ritorna un messaggio d'errore o None."""
+    if versione_schema() < VERSIONE_SCHEMA_PLURIMENSILE:
+        return (f'Ordine plurimensile disponibile dalla versione {VERSIONE_SCHEMA_PLURIMENSILE} delle tabelle del '
+                f'Conto lavoro: impostare CL_MIGRA_AUTO={VERSIONE_SCHEMA_PLURIMENSILE:04d} su Railway e riavviare.')
+    nota = (nota or '').strip()[:1000]
+    if attivo and not nota:
+        return "Scrivi perché è plurimensile (es. «2 pz il 30/11, il resto a dicembre»)."
+    p = db.session.get(ClOrdinePlurimensile, o.id)
+    prima = {'attivo': bool(p and p.attivo), 'nota': p.nota if p else ''}
+    if not p:
+        p = ClOrdinePlurimensile(ordine_id=o.id)
+        db.session.add(p)
+    p.attivo = bool(attivo)
+    if nota or attivo:
+        p.nota = nota
+    p.segnalato_da = (chi or UTENTE_AUDIT).strip()[:80]
+    p.aggiornato_il = _adesso()
+    _audit('ORDINE_PLURIMENSILE_' + ('ATTIVATO' if attivo else 'DISATTIVATO'), 'cl_ordine', o.id,
+           prima=prima, dopo={'attivo': p.attivo, 'nota': p.nota, 'da': p.segnalato_da})
+    return None
+
+
+def _ordine_dict(o, con_righe=False, mappa_prodotta=None, mappa_pluri=None):
+    if mappa_pluri is None:
+        mappa_pluri = _plurimensili([o.id])
     d = {'id': o.id, 'cliente_id': o.cliente_id, 'cliente': o.cliente.ragione_sociale if o.cliente else '',
         'numero_ordine': o.numero_ordine, 'rif_cliente': o.rif_cliente,
         'data_documento': o.data_documento.strftime('%d/%m/%Y') if o.data_documento else '',
         'stato': o.stato, 'filename': o.filename,
         'creato_il': o.creato_il.strftime('%d/%m/%Y %H:%M') if o.creato_il else '',
-        'movimentato': _ordine_movimentato(o, mappa_prodotta)}
+        'movimentato': _ordine_movimentato(o, mappa_prodotta),
+        'plurimensile': _plurimensile_dict(mappa_pluri.get(o.id))}
     if con_righe:
         righe = []
         revisioni = _revisioni(r.id for r in o.righe)
@@ -765,7 +810,8 @@ def api_ordini():
     ordini = q.order_by(ClOrdine.creato_il.desc()).limit(200).all()
     codici = {r.articolo.codice for o in ordini for r in o.righe if r.articolo}
     mappa_prodotta = _prodotta_per_codici(codici)
-    return jsonify([_ordine_dict(o, mappa_prodotta=mappa_prodotta) for o in ordini])
+    mappa_pluri = _plurimensili(o.id for o in ordini)
+    return jsonify([_ordine_dict(o, mappa_prodotta=mappa_prodotta, mappa_pluri=mappa_pluri) for o in ordini])
 
 
 @cl_bp.get('/api/ordini/<int:oid>')
@@ -852,6 +898,11 @@ def api_importa_ordine():
                                         prezzo_unitario=r['prezzo_unitario']))
         _audit('ORDINE_IMPORTATO', 'cl_ordine', o.id, dopo={'file': f.filename[:200], 'numero_ordine': o.numero_ordine,
                                                             'righe': len(dati['righe']), 'codici_creati': creati})
+        if (request.form.get('plurimensile') or '').lower() == 'true':
+            errore = _imposta_plurimensile(o, True, request.form.get('nota_plurimensile'), request.form.get('chi'))
+            if errore:
+                db.session.rollback()
+                return jsonify(ok=False, error=errore), 400
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
@@ -911,6 +962,21 @@ def api_sospendi_ordine(oid):
     o.note = ((o.note or '') + '\n' + riga_nota).strip()
     _audit('ORDINE_SOSPESO' if sospeso else 'ORDINE_RIATTIVATO', 'cl_ordine', o.id,
            prima={'stato': prima}, dopo={'stato': o.stato, 'motivo': motivo})
+    db.session.commit()
+    return jsonify(ok=True, ordine=_ordine_dict(o))
+
+
+@cl_bp.put('/api/ordini/<int:oid>/plurimensile')
+def api_ordine_plurimensile(oid):
+    """{"plurimensile": true/false, "nota": "...", "chi": "..."} — segnala (o toglie) l'ordine PLURIMENSILE:
+    si fattura a fine mese per il consegnato del mese anche se la consegna e' parziale (Mauri, 02/12/2026).
+    Nota obbligatoria per attivarla; ogni cambio resta in cl_audit."""
+    o = db.session.get(ClOrdine, oid) or abort(404)
+    d = request.get_json(silent=True) or {}
+    errore = _imposta_plurimensile(o, bool(d.get('plurimensile')), d.get('nota'), d.get('chi'))
+    if errore:
+        db.session.rollback()
+        return jsonify(ok=False, error=errore), 503 if 'CL_MIGRA_AUTO' in errore else 400
     db.session.commit()
     return jsonify(ok=True, ordine=_ordine_dict(o))
 
@@ -1285,6 +1351,108 @@ def _doc_tw_dict(d):
             'importo': float(d.importo) if d.importo is not None else None, 'filename': d.filename}
 
 
+MESI_IT = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre',
+           'ottobre', 'novembre', 'dicembre']
+_EPS = 1e-6
+
+
+def _nome_mese(chiave):
+    """'2026-11' -> 'novembre 2026'."""
+    try:
+        anno, mese = chiave.split('-')
+        return f'{MESI_IT[int(mese) - 1]} {anno}'
+    except (ValueError, IndexError):
+        return 'data sconosciuta'
+
+
+def _q(x):
+    x = round(float(x or 0), 3)
+    return int(x) if x == int(x) else x
+
+
+def _controllo_fattura(f, ddt_citati):
+    """TRIPLE WATCH, lato fattura (Mauri, 02/12/2026): la fattura deve avere gli stessi codici e le stesse
+    quantità dei DDT di vendita che richiama. Ritorna {'esito': OK | DIFFORME | NON_VERIFICABILE, 'differenze': [...]}."""
+    if not ddt_citati:
+        return {'esito': 'NON_VERIFICABILE', 'differenze': ['Nessun DDT richiamato trovato nel programma.']}
+    righe_f = [r for r in f.righe if (r.codice or '').strip()]
+    if not righe_f:
+        return {'esito': 'NON_VERIFICABILE', 'differenze': ['Righe articolo della fattura non lette dal PDF.']}
+    fatt, cons = {}, {}
+    for r in righe_f:
+        c = r.codice.strip().upper()
+        fatt[c] = fatt.get(c, 0.0) + float(r.quantita or 0)
+    for d in ddt_citati:
+        for r in d.righe:
+            c = (r.codice or '').strip().upper()
+            if c:
+                cons[c] = cons.get(c, 0.0) + float(r.quantita or 0)
+    differenze = []
+    for c in sorted(set(fatt) | set(cons)):
+        a, b = fatt.get(c, 0.0), cons.get(c, 0.0)
+        if abs(a - b) > _EPS:
+            differenze.append(f'{c}: fatturati {_q(a)}, consegnati con i DDT richiamati {_q(b)}')
+    return {'esito': 'DIFFORME' if differenze else 'OK', 'differenze': differenze}
+
+
+def _fatturabilita(ordinato, consegnato_per_ddt, ddt_fatturati, pluri, fatture_ordine):
+    """Semaforo PRIMA di fatturare nel gestionale (Triple Watch SAP applicato al Conto lavoro, Mauri 02/12/2026).
+    ordinato: {codice: q}. consegnato_per_ddt: [(ddt, {codice: q})] solo righe di questo ordine.
+    ddt_fatturati: set di id DDT gia' in fattura. pluri: ordine segnalato PLURIMENSILE.
+    Regola: si fattura solo se ordine e DDT coincidono, SALVO ordine plurimensile segnalato, che si fattura
+    a fine mese per il consegnato del mese."""
+    consegnato = {}
+    for _, q in consegnato_per_ddt:
+        for c, v in q.items():
+            consegnato[c] = consegnato.get(c, 0.0) + v
+    codici = sorted(set(ordinato) | set(consegnato))
+    eccedenze = [f'{c}: ordinati {_q(ordinato.get(c))}, consegnati {_q(consegnato.get(c))}'
+                 for c in codici if consegnato.get(c, 0.0) > ordinato.get(c, 0.0) + _EPS]
+    mancanti = [f'{c}: ordinati {_q(ordinato.get(c))}, consegnati {_q(consegnato.get(c))}'
+                for c in codici if consegnato.get(c, 0.0) + _EPS < ordinato.get(c, 0.0)]
+    da_fatturare = [(d, q) for d, q in consegnato_per_ddt if d.id not in ddt_fatturati]
+    mesi_tutti = sorted({d.data_documento.strftime('%Y-%m') if d.data_documento else '?' for d, _ in consegnato_per_ddt})
+
+    def esito(semaforo, codice, titolo, motivi=None, mesi=None):
+        return {'semaforo': semaforo, 'codice': codice, 'titolo': titolo, 'motivi': motivi or [], 'mesi': mesi or []}
+
+    if not consegnato_per_ddt:
+        return esito('GRIGIO', 'NESSUNA_CONSEGNA', 'Nessuna consegna: niente da fatturare')
+    if eccedenze:
+        return esito('ROSSO', 'NON_FATTURARE', 'NON FATTURARE: consegnato più dell\'ordinato', eccedenze)
+    if not da_fatturare:
+        if not mancanti:
+            return esito('VERDE', 'FATTURATO', 'Tutto consegnato e fatturato')
+        if pluri:
+            return esito('GRIGIO', 'IN_ATTESA', f'Plurimensile: fatturato il consegnato, si aspetta il resto '
+                                                f'(mese {len(mesi_tutti)})', mancanti)
+        if fatture_ordine:
+            return esito('ROSSO', 'FATTURATO_PARZIALE', 'Fatturato in parte ma l\'ordine NON è segnalato plurimensile',
+                         mancanti)
+        return esito('GRIGIO', 'IN_ATTESA', 'Niente da fatturare per ora', mancanti)
+    # ci sono DDT ancora senza fattura
+    per_mese = {}
+    for d, q in da_fatturare:
+        m = d.data_documento.strftime('%Y-%m') if d.data_documento else '?'
+        blocco = per_mese.setdefault(m, {'ddt': [], 'pezzi': {}})
+        blocco['ddt'].append(d.numero)
+        for c, v in q.items():
+            blocco['pezzi'][c] = blocco['pezzi'].get(c, 0.0) + v
+    mesi = [{'mese': m, 'nome': _nome_mese(m), 'ddt': b['ddt'],
+             'righe': [f'{c}: {_q(v)} pz' for c, v in sorted(b['pezzi'].items())]} for m, b in sorted(per_mese.items())]
+    if not mancanti:
+        if pluri:
+            return esito('VERDE', 'FATTURABILE_SALDO', 'FATTURABILE A SALDO (plurimensile completato)', mesi=mesi)
+        return esito('VERDE', 'FATTURABILE', 'FATTURABILE: ordine e DDT coincidono', mesi=mesi)
+    if pluri:
+        n_mese = mesi_tutti.index(mesi[-1]['mese']) + 1 if mesi[-1]['mese'] in mesi_tutti else len(mesi_tutti)
+        return esito('GIALLO', 'FATTURABILE_PARZIALE',
+                     f'FATTURABILE PARZIALE — plurimensile, mese {n_mese}: fattura solo i DDT di '
+                     + ', '.join(m['nome'] for m in mesi), mancanti, mesi)
+    return esito('ROSSO', 'NON_FATTURARE', 'NON FATTURARE: consegna parziale (se è plurimensile segnalalo '
+                                           'nell\'ordine)', mancanti, mesi)
+
+
 @cl_bp.get('/api/triple-watch/quadro')
 def api_tw_quadro():
     """Per ogni ordine cliente: DDT di vendita e fatture collegati, quantita' spedite e esito.
@@ -1343,6 +1511,9 @@ def api_tw_quadro():
 
     ddt_by_id = {d.id: d for d in ddt}
     fat_by_id = {f.id: f for f in fatture}
+    controlli_fattura = {f.id: _controllo_fattura(f, [ddt_by_id[i] for i in fatt_ddt.get(f.id, []) if i in ddt_by_id])
+                         for f in fatture}
+    pluri = _plurimensili(o.id for o in ordini)
     usati_ddt, usati_fat, quadro = set(), set(), []
     for o in sorted(ordini, key=lambda o: (o.data_documento or datetime.min.date(), o.id), reverse=True):
         if cliente_id and o.cliente_id != cliente_id:
@@ -1356,13 +1527,34 @@ def api_tw_quadro():
         cifre = _cifre(o.numero_ordine)
         codici_ordine = {r.articolo.codice.upper() for r in o.righe if r.articolo}
         spedito = 0.0
+        consegnato_per_ddt = []
         for d in miei_ddt:
             solo_questo = len(ddt_ordini.get(d.id, [])) == 1
+            q_ddt = {}
             for r in d.righe:
                 if (_cifre(r.numero_ordine_rif) == cifre or (solo_questo and not r.numero_ordine_rif)) \
                         and (r.codice or '').upper() in codici_ordine:
                     spedito += float(r.quantita or 0)
+                    c = (r.codice or '').upper()
+                    q_ddt[c] = q_ddt.get(c, 0.0) + float(r.quantita or 0)
+            if q_ddt:
+                consegnato_per_ddt.append((d, q_ddt))
         ordinato = sum(float(r.quantita or 0) for r in o.righe)
+        ordinato_per_codice = {}
+        for r in o.righe:
+            if r.articolo:
+                c = r.articolo.codice.upper()
+                ordinato_per_codice[c] = ordinato_per_codice.get(c, 0.0) + float(r.quantita or 0)
+        fatturazione = _fatturabilita(ordinato_per_codice, consegnato_per_ddt,
+                                      {d.id for d in miei_ddt if ddt_fatture.get(d.id)}, o.id in pluri, mie_fat)
+        difformi = [f for f in mie_fat if controlli_fattura[f.id]['esito'] == 'DIFFORME']
+        if difformi:
+            fatturazione['fatture_difformi'] = [{'numero': f.numero, 'differenze': controlli_fattura[f.id]['differenze']}
+                                                for f in difformi]
+            # una fattura che non coincide con i suoi DDT e' un errore da correggere: semaforo rosso, niente visto
+            if fatturazione['semaforo'] in ('VERDE', 'GRIGIO'):
+                fatturazione.update(semaforo='ROSSO', codice='FATTURA_DIFFORME',
+                                    titolo='FATTURA DIFFORME: non coincide con i DDT che richiama')
         ddt_senza_fattura = [d for d in miei_ddt if not ddt_fatture.get(d.id)]
         if not miei_ddt and not mie_fat:
             esito = 'NESSUN_DDT'
@@ -1372,12 +1564,16 @@ def api_tw_quadro():
             esito = 'PARZIALE'
         else:
             esito = 'COMPLETO'
+        if esito == 'COMPLETO' and any(controlli_fattura[f.id]['esito'] == 'DIFFORME' for f in mie_fat):
+            esito = 'DIFFORME'
         quadro.append({'ordine_id': o.id, 'numero_ordine': o.numero_ordine, 'rif_cliente': o.rif_cliente,
                        'cliente': o.cliente.ragione_sociale if o.cliente else '', 'stato': o.stato,
                        'data': o.data_documento.strftime('%d/%m/%Y') if o.data_documento else '',
                        'ordinato': round(ordinato, 3), 'spedito': round(spedito, 3),
                        'ddt': [{**_doc_tw_dict(d), 'fatturato': bool(ddt_fatture.get(d.id))} for d in miei_ddt],
-                       'fatture': [_doc_tw_dict(f) for f in mie_fat], 'esito': esito})
+                       'fatture': [{**_doc_tw_dict(f), 'controllo': controlli_fattura[f.id]} for f in mie_fat],
+                       'esito': esito, 'fatturazione': fatturazione,
+                       'plurimensile': _plurimensile_dict(pluri.get(o.id))})
     # Riepiloghi dal database (niente rilettura dei PDF): tutti i DDT di vendita e tutte le fatture
     ord_by_id = {o.id: o for o in ordini}
 
@@ -1390,7 +1586,8 @@ def api_tw_quadro():
                    'pezzi': round(sum(float(r.quantita or 0) for r in d.righe), 3), 'righe': righe_doc(d)}
                   for d in sorted(ddt, key=lambda d: (d.data_documento or datetime.min.date(), d.id), reverse=True)
                   if not cliente_id or d.cliente_id == cliente_id]
-    elenco_fatture = [{**_doc_tw_dict(f), 'ddt_rif': [r.numero_rif for r in f.riferimenti if r.tipo_rif == 'DDT'],
+    elenco_fatture = [{**_doc_tw_dict(f), 'controllo': controlli_fattura[f.id],
+                       'ddt_rif': [r.numero_rif for r in f.riferimenti if r.tipo_rif == 'DDT'],
                        'ddt_trovati': [ddt_by_id[i].numero for i in fatt_ddt.get(f.id, [])],
                        'ordini': [ord_by_id[i].numero_ordine for i in fatt_ordini.get(f.id, []) if i in ord_by_id],
                        'pezzi': round(sum(float(r.quantita or 0) for r in f.righe), 3), 'righe': righe_doc(f)}
@@ -1489,6 +1686,11 @@ def api_ordine_manuale():
                                         descrizione=descr or esistenti[codice].descrizione, quantita=q))
         _audit('ORDINE_A_MANO', 'cl_ordine', o.id, dopo={'numero_ordine': numero, 'righe': len(righe),
                                                          'codici_creati': creati, 'confermato': conferma})
+        if d.get('plurimensile'):
+            errore = _imposta_plurimensile(o, True, d.get('nota_plurimensile'), d.get('chi'))
+            if errore:
+                db.session.rollback()
+                return jsonify(ok=False, error=errore), 400
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
