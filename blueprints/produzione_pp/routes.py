@@ -1424,6 +1424,37 @@ def api_masterwork_prodotto_ultima_fase():
     return jsonify(ok=True, prodotto=prodotto)
 
 
+@pp_bp.route('/api/masterwork/stato-articolo', methods=['POST'])
+def api_masterwork_stato_articolo():
+    """Porta su MasterWork lo stato deciso da Angelo per un codice del Conto lavoro (Mauri, 02/12/2026):
+    {"codice": "<codice cliente>", "stato": "NUOVO" | "REVISIONE" | "SOSPESO" | ""}. MasterWork lo mostra sul cellulare
+    (NUOVO: FASI DA VEDERE / FASI DA RIVEDERE) e con SOSPESO blocca l'avvio del lavoro."""
+    d = request.get_json(silent=True) or {}
+    codice = str(d.get('codice') or '').strip()
+    stato = str(d.get('stato') or '').strip().upper()
+    if stato not in ('', 'NUOVO', 'REVISIONE', 'SOSPESO') or not codice:
+        return jsonify(ok=False, error='Dati non validi.'), 400
+    url_mw = current_app.config.get('MASTERWORK_URL', '').rstrip('/')
+    token = current_app.config.get('PP_API_TOKEN', '')
+    if not url_mw or not token:
+        return jsonify(ok=False, error='MASTERWORK_URL o PP_API_TOKEN non impostati: MasterWork non avvisato.')
+    _FOTO_MW_CACHE.pop(codice.upper(), None)          # rilegge il codice interno, puo' essere appena stato creato
+    interni = [x.strip() for x in (_info_masterwork(codice)['codice_interno'] or '').split(',') if x.strip()]
+    if not interni:
+        return jsonify(ok=False, non_in_masterwork=True,
+                       error=f'{codice} non ha ancora un codice interno in MasterWork: sul cellulare lo stato comparirà '
+                             'quando il codice sarà creato in anagrafica MasterWork (poi premi di nuovo).')
+    try:
+        r = requests.post(f'{url_mw}/api/ironproduction/stato_articolo', json={'codici': interni, 'stato': stato},
+                          headers={'Authorization': f'Bearer {token}'}, timeout=8)
+        j = r.json() if r.ok else {}
+    except (requests.exceptions.RequestException, ValueError):
+        j = {}
+    if not j.get('ok'):
+        return jsonify(ok=False, error='MasterWork non risponde o non ha ancora la funzione: riprova più tardi.')
+    return jsonify(ok=True, interni=j.get('aggiornati') or [], non_trovati=j.get('non_trovati') or [])
+
+
 @pp_bp.route('/api/masterwork/anomalie-tempi/segna-lette', methods=['POST'])
 def api_masterwork_anomalie_tempi_segna_lette():
     """Dopo "E' stato risolto" nel Conto Lavoro: la segnalazione di tempo risulta letta anche su MasterWork."""

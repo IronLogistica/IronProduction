@@ -47,7 +47,7 @@ from blueprints.conto_lavoro.models import (ClAudit, ClArticoloCliente, ClClient
                                             ClOrdineRiga, ClSchemaVersion, TRACCIAMENTI, UDM, _adesso,
                                             ClRigaRevisione, ClAnomaliaRisolta, ClAnomalia,
                                             ClTwDocumento, ClTwRiferimento, ClTwRiga, LAVORAZIONI,
-                                            ClOrdinePlurimensile)
+                                            ClOrdinePlurimensile, ClArticoloStato, STATI_ARTICOLO)
 from blueprints.conto_lavoro.importa_documenti import estrai_documenti
 
 VERSIONE_MODULO = 'ordini'
@@ -69,6 +69,9 @@ VERSIONE_SCHEMA_LAVORAZIONE = 9       # cl_articolo_lavorazione: SALDATURA / STE
 VERSIONE_SCHEMA_TRIPLE_WATCH = 8      # cl_tw_*: DDT di vendita e fatture da PDF — dalla 0008
 VERSIONE_SCHEMA_ANOMALIE_ANGELO = 7   # cl_anomalia (0006) con tipo TEMPO/PREZZO (0007)
 VERSIONE_SCHEMA_PLURIMENSILE = 10     # cl_ordine_plurimensile: fatturazione mese per mese — dalla 0010
+VERSIONE_SCHEMA_STATO_ARTICOLO = 11   # cl_articolo_stato: NUOVO / FASI DA RIVEDERE / SOSPESO — dalla 0011
+TESTI_STATO_ARTICOLO = {'NUOVO': 'NUOVO: FASI DA VEDERE', 'REVISIONE': 'FASI DA RIVEDERE',
+                        'SOSPESO': 'SOSPESO — NON PRODURRE'}
 STATI_ATTIVI = ('CONFERMATO', 'SOSPESO')   # ordini rilasciati: anche se sospesi restano in LIVE/magazzino
 VERSIONE_SCHEMA_RICHIESTA = VERSIONE_SCHEMA_BASE  # compatibilità: usato dal cancello e dal tile "Clienti e articoli"
 PREFISSI_SCHEMA_ORDINI = ('/conto-lavoro/api/ordini', '/conto-lavoro/api/impostazioni', '/conto-lavoro/api/fatture',
@@ -1970,6 +1973,52 @@ def _lavorazioni(articolo_ids):
                 .filter(ClArticoloLavorazione.articolo_id.in_(ids)).all())
 
 
+def _stati_articolo(articolo_ids):
+    """{articolo_id: {'stato', 'testo', 'nota', 'segnalato_da', 'il'}} — vuoto prima della 0011."""
+    ids = [i for i in articolo_ids if i]
+    if not ids or versione_schema() < VERSIONE_SCHEMA_STATO_ARTICOLO:
+        return {}
+    return {s.articolo_id: {'stato': s.stato, 'testo': TESTI_STATO_ARTICOLO.get(s.stato, s.stato), 'nota': s.nota,
+                            'segnalato_da': s.segnalato_da,
+                            'il': s.aggiornato_il.strftime('%d/%m/%Y %H:%M') if s.aggiornato_il else ''}
+            for s in ClArticoloStato.query.filter(ClArticoloStato.articolo_id.in_(ids)).all()}
+
+
+@cl_bp.put('/api/articoli/<int:aid>/stato')
+@solo_angelo
+def api_articolo_stato(aid):
+    """{"stato": "NUOVO" | "REVISIONE" | "SOSPESO" | "", "nota": "..."} — Angelo segnala il codice (Mauri, 02/12/2026):
+    NUOVO = arrivato col DDT del cliente, fasi da vedere; REVISIONE = fasi da rivedere; SOSPESO = prezzi da rivedere,
+    Marcello non deve produrlo. Stato vuoto = normale. Il passaggio a MasterWork (cellulare e blocco dell'avvio) lo
+    fa la pagina chiamando /api/masterwork/stato-articolo: qui niente rete (regola del modulo)."""
+    if versione_schema() < VERSIONE_SCHEMA_STATO_ARTICOLO:
+        return jsonify(ok=False, error=f'Stato del codice disponibile dalla versione {VERSIONE_SCHEMA_STATO_ARTICOLO} delle '
+                                       f'tabelle: impostare CL_MIGRA_AUTO={VERSIONE_SCHEMA_STATO_ARTICOLO:04d} su Railway '
+                                       f'e riavviare.'), 503
+    a = db.session.get(ClArticoloCliente, aid) or abort(404)
+    d = request.get_json(silent=True) or {}
+    stato = str(d.get('stato') or '').strip().upper()
+    if stato and stato not in STATI_ARTICOLO:
+        return jsonify(ok=False, error='Stato non valido: NUOVO, REVISIONE, SOSPESO o vuoto.'), 400
+    nota = str(d.get('nota') or '').strip()[:1000]
+    if stato == 'SOSPESO' and not nota:
+        return jsonify(ok=False, error='Scrivi perché è sospeso (es. «prezzi da rivedere col cliente»).'), 400
+    riga = db.session.get(ClArticoloStato, aid)
+    prima = {'stato': riga.stato if riga else '', 'nota': riga.nota if riga else ''}
+    if not stato:
+        if riga:
+            db.session.delete(riga)
+    else:
+        if not riga:
+            riga = ClArticoloStato(articolo_id=aid)
+            db.session.add(riga)
+        riga.stato, riga.nota, riga.segnalato_da, riga.aggiornato_il = stato, nota, 'Angelo', _adesso()
+    _audit('STATO_ARTICOLO', 'cl_articolo_cliente', aid, prima=prima,
+           dopo={'codice': a.codice, 'stato': stato or 'NORMALE', 'nota': nota})
+    db.session.commit()
+    return jsonify(ok=True, codice=a.codice, stato=stato, stato_articolo=_stati_articolo([aid]).get(aid))
+
+
 @cl_bp.put('/api/articoli/<int:aid>/lavorazione')
 def api_articolo_lavorazione(aid):
     """Flag del magazzino: il codice e' di SALDATURA o di STELLE (il LIVE li separa)."""
@@ -2053,6 +2102,7 @@ def api_live():
 
     revisioni = _revisioni(r.id for o in ordini for r in o.righe)
     lavorazioni = _lavorazioni(articolo_ids)
+    stati_art = _stati_articolo(articolo_ids)
     gruppi = {}
     for o in ordini:
         g = gruppi.setdefault(o.cliente_id, {'cliente_id': o.cliente_id,
@@ -2070,7 +2120,8 @@ def api_live():
                           'prodotta_manuale': r.quantita_prodotta_manuale is not None,
                           'quantita_evasa': float(r.quantita_evasa or 0),
                           'saldo_da_produrre': saldo, 'pct': pct, 'ha_foto': r.articolo_id in con_foto,
-                          'lavorazione': lavorazioni.get(r.articolo_id, 'SALDATURA')})
+                          'lavorazione': lavorazioni.get(r.articolo_id, 'SALDATURA'),
+                          'stato_articolo': stati_art.get(r.articolo_id)})
         # data dell'ordine: da quel giorno si contano i pezzi prodotti in MasterWork per i suoi codici
         data_ordine = o.data_documento or (o.creato_il.date() if o.creato_il else None)
         g['ordini'].append({'id': o.id, 'numero_ordine': o.numero_ordine, 'rif_cliente': o.rif_cliente,
@@ -2122,6 +2173,7 @@ def api_magazzino():
                    .filter(ClFotoArticolo.articolo_id.in_(articolo_ids)).all()}
 
     lavorazioni = _lavorazioni(articolo_ids)
+    stati_art = _stati_articolo(articolo_ids)
     # Vedi _prodotta_per_codici: una sola query invece di una per articolo.
     mappa_prodotta = _prodotta_per_codici(a.codice for a in articoli)
 
@@ -2135,5 +2187,6 @@ def api_magazzino():
                               'giacenza': float(giacenze.get(a.id, 0) or 0), 'quantita_ordinata': ordinata,
                               'quantita_prodotta': prodotta, 'quantita_evasa': float(evase.get(a.id, 0) or 0),
                               'saldo_da_produrre': round(ordinata - prodotta, 3), 'ha_foto': a.id in con_foto,
-                              'lavorazione': lavorazioni.get(a.id, 'SALDATURA')})
+                              'lavorazione': lavorazioni.get(a.id, 'SALDATURA'),
+                              'stato_articolo': stati_art.get(a.id)})
     return jsonify(sorted(gruppi.values(), key=lambda g: g['cliente']))
