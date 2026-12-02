@@ -103,6 +103,69 @@ class TestAnomalieContoLavoro(unittest.TestCase):
         self.assertEqual(self.c.post('/conto-lavoro/api/anomalie-risolte',
                                      json={'mw_id': 7, 'nota': 'x'}).status_code, 409)
 
+    def test_anomalie_tempi_operaio_da_masterwork(self):
+        """Il tasto «Segnala anomalia tempi» del cellulare entra nel LIVE; le segnalazioni libere no."""
+        pp._ANOMALIE_TEMPI_MW_CACHE.update(t=0, dati=None)
+
+        def finto_get(url, params=None, timeout=None):
+            m = mock.Mock(ok=True)
+            if 'foto_articolo' in url:
+                m.json.return_value = {'foto_url': '', 'articoli': [{'codice_interno': 'FZ240'}]}
+            else:
+                m.json.return_value = [
+                    {'id': 3, 'operaio': 'ROSSI MARIO', 'codice_interno': 'FZ240', 'fase': 'SALDATURA',
+                     'tempo_previsto_min': 2, 'tempo_reale_min': 3, 'scostamento_pct': 50, 'motivo': 'Pezzo piu difficile',
+                     'nota': '', 'creato_il': '2026-11-28T09:00:00', 'letta': False},
+                    {'id': 4, 'operaio': 'X', 'codice_interno': 'ALTRO', 'tempo_reale_min': 1, 'letta': False},
+                    {'id': 5, 'operaio': 'Y', 'codice_interno': 'FZ240', 'tempo_reale_min': 1, 'letta': True}]
+            return m
+        with mock.patch.object(pp.requests, 'get', side_effect=finto_get):
+            r = self.c.post('/api/masterwork/anomalie-tempi', json={'codici': ['AS_001693']})
+        self.assertEqual([a['id'] for a in r.json['anomalie']], [3])        # solo codici CL e non lette
+        self.assertEqual(r.json['anomalie'][0]['codici'], ['AS_001693'])
+        # la risoluzione usa un id con offset: non collide con le segnalazioni libere (mw_id unico)
+        r = self.c.post('/conto-lavoro/api/anomalie-risolte', json={'mw_id': 1000000 + 3, 'nota': 'tempi rivisti'})
+        self.assertTrue(r.json['ok'])
+        pp._ANOMALIE_TEMPI_MW_CACHE.update(t=0, dati=None)
+
+    def test_prodotta_da_masterwork_ultima_fase(self):
+        """Prodotta del LIVE = pezzi dell'ultima fase in MasterWork, contati dalla data dell'ordine."""
+        pp._PRODOTTO_MW_CACHE.clear()
+        live = self.c.get('/conto-lavoro/api/live').json
+        riga = live[0]['ordini'][0]['righe'][0]
+        self.assertIn('prodotta_manuale', riga)
+        self.assertFalse(riga['prodotta_manuale'])
+        self.assertTrue(live[0]['ordini'][0]['data'])            # data dell'ordine per "contare da"
+        inviati = {}
+
+        def finto_get(url, params=None, timeout=None):
+            m = mock.Mock(ok=True)
+            trovato = (params or {}).get('codice') == 'AS_001693'
+            m.json.return_value = {'foto_url': '', 'articoli': [{'codice_interno': 'FZ240'}] if trovato else []}
+            return m
+
+        def finto_post(url, json=None, timeout=None):
+            inviati.update(json['codici'])
+            m = mock.Mock(ok=True)
+            m.json.return_value = {'FZ240': {'ultima_fase': 'B', 'descrizione_fase': 'SALDATURA', 'pezzi': 42}}
+            return m
+        with mock.patch.object(pp.requests, 'get', side_effect=finto_get), \
+                mock.patch.object(pp.requests, 'post', side_effect=finto_post):
+            r = self.c.post('/api/masterwork/prodotto-ultima-fase',
+                            json={'codici': {'AS_001693': '2026-10-01', 'SENZA_INTERNO': None}})
+        self.assertTrue(r.json['ok'])
+        self.assertEqual(inviati, {'FZ240': '2026-10-01'})
+        self.assertEqual(r.json['prodotto']['AS_001693']['pezzi'], 42)
+        self.assertEqual(r.json['prodotto']['AS_001693']['dettaglio'][0]['fase'], 'SALDATURA')
+        self.assertEqual(len(r.json['prodotto']), 1)
+        # MasterWork giu': ok=False e nessun dato, il LIVE resta sulla Prodotta degli OP
+        pp._PRODOTTO_MW_CACHE.clear()
+        with mock.patch.object(pp.requests, 'get', side_effect=finto_get), \
+                mock.patch.object(pp.requests, 'post', side_effect=pp.requests.exceptions.ConnectionError()):
+            r = self.c.post('/api/masterwork/prodotto-ultima-fase', json={'codici': {'AS_001693': None}})
+        self.assertFalse(r.json['ok'])
+        self.assertEqual(r.json['prodotto'], {})
+
     def test_anomalia_segnalata_da_angelo(self):
         with self.app.app_context():
             aid = clm.ClArticoloCliente.query.first().id

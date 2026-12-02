@@ -5,10 +5,13 @@
 //     chiuse in cl_anomalia_risolta;
 //   - ANGELO:  segnalate dal pulsante ⚠️ su un codice (cl_anomalia).
 const CLA = {aperte: [], perCodice: {}, avviso: ''};
-// Le segnalazioni degli operai su MasterWork (es. "e' mancata la corrente") restano SOLO su MasterWork: nel Conto lavoro
+// Le segnalazioni LIBERE degli operai su MasterWork (es. "e' mancata la corrente") restano SOLO su MasterWork: nel Conto lavoro
 // entrano solo le anomalie di TEMPO/PREZZO inserite da Angelo (es. fase registrata 2 ore, in realta' 3) — Mauri, 02/12/2026.
 // Per riattivare la fonte operai basta mettere true.
 const CLA_FONTE_OPERAI = false;
+// Le segnalazioni di TEMPO dell'operaio (tasto «Segnala anomalia tempi» sul cellulare: previsto contro reale + motivo)
+// invece entrano: sono anomalie di tempo vere. Id offsettati per non scontrarsi con quelli delle segnalazioni libere.
+const CLA_OFFSET_TEMPI = 1000000;
 const claEsc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const claData = iso => {
   if(!iso) return '';
@@ -28,16 +31,26 @@ const CLA_GENERI = {TEMPO: '⏱ Tempo', PREZZO: '💶 Prezzo'};
 // Carica le anomalie APERTE delle due fonti. codici = codici cliente da controllare per MasterWork.
 async function claCarica(codici){
   const avvisi = [];
-  const [risolte, mw, angelo] = await Promise.all([
+  const [risolte, mw, angelo, mwTempi] = await Promise.all([
     claJson('/conto-lavoro/api/anomalie-risolte'),
     CLA_FONTE_OPERAI && codici && codici.length ? claPost('/api/masterwork/anomalie', {codici}) : Promise.resolve({anomalie: []}),
     claJson('/conto-lavoro/api/anomalie-angelo?stato=aperte'),
+    codici && codici.length ? claPost('/api/masterwork/anomalie-tempi', {codici}) : Promise.resolve({anomalie: []}),
   ]);
   const giaRisolte = new Set(Array.isArray(risolte) ? risolte.map(x => x.mw_id) : []);
   if(!Array.isArray(risolte) && risolte && risolte.error) avvisi.push(risolte.error);
   if(mw && mw.ok === false && mw.error) avvisi.push('MasterWork: ' + mw.error);
   if(!Array.isArray(angelo) && angelo && angelo.error) avvisi.push(angelo.error);
   const lista = [];
+  const fmtN = n => (Math.round(Number(n) * 10) / 10).toLocaleString('it-IT');
+  ((mwTempi && mwTempi.anomalie) || []).filter(a => !giaRisolte.has(CLA_OFFSET_TEMPI + a.id)).forEach(a => {
+    const scost = a.scostamento_pct == null ? '' : ` (${a.scostamento_pct > 0 ? '+' : ''}${fmtN(a.scostamento_pct)}%)`;
+    const testo = `Previsto ${a.tempo_previsto_min ? fmtN(a.tempo_previsto_min) : '?'} min/pz, reale ${fmtN(a.tempo_reale_min)} min/pz${scost}`
+      + (a.fase ? ` · fase ${a.fase}` : '') + ` — ${a.motivo || ''}${a.nota ? ': ' + a.nota : ''}`;
+    lista.push({chiave: 'mt-' + a.id, tipo: 'mwt', id: a.id, fonte: 'OPERAIO', genere: 'TEMPO', codici: a.codici || [],
+      chi: a.operaio || '', descrizione: testo, quando: a.creato_il || '', fase: a.fase || '',
+      codice_interno: a.codice_interno || '', azione: 'TEMPI', grezza: a});
+  });
   ((mw && mw.anomalie) || []).filter(a => !giaRisolte.has(a.id)).forEach(a => lista.push({
     chiave: 'mw-' + a.id, tipo: 'mw', id: a.id, fonte: 'OPERAIO', genere: 'TEMPO', codici: a.codici || [],
     chi: a.operaio || '', descrizione: a.motivo || '', quando: a.creato_il || '', fase: a.fase || '',
@@ -182,7 +195,11 @@ function claRisolvi(chiave){
     const chi = document.getElementById('cla-chi').value.trim() || 'Angelo';
     if(!nota){ document.getElementById('cla-err').textContent = 'Scrivi una nota su come è stata risolta.'; return; }
     let d;
-    if(a.tipo === 'mw'){
+    if(a.tipo === 'mwt'){
+      d = await claPost('/conto-lavoro/api/anomalie-risolte', {mw_id: CLA_OFFSET_TEMPI + a.id, nota, risolta_da: chi, operaio: a.chi,
+            codice_interno: a.codice_interno, motivo: a.descrizione, segnalata_il: a.quando});
+      if(d && d.ok) claPost('/api/masterwork/anomalie-tempi/segna-lette', {ids: [a.id]});
+    } else if(a.tipo === 'mw'){
       d = await claPost('/conto-lavoro/api/anomalie-risolte', {mw_id: a.id, nota, risolta_da: chi, operaio: a.chi,
             codice_interno: a.codice_interno, motivo: a.descrizione, segnalata_il: a.quando});
       if(d && d.ok) claPost('/api/masterwork/anomalie/segna-lette', {ids: [a.id]});

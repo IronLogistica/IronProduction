@@ -29,6 +29,14 @@
   .saldo-badge{display:inline-block;min-width:34px;padding:3px 8px;border-radius:6px;border:1px solid #e0a80080;
     color:#e0a800;font-weight:800}
   .saldo-badge.completo{color:#1a9e5c;border-color:#1a9e5c80}
+  .disp-badge{display:inline-block;min-width:34px;padding:3px 8px;border-radius:6px;font-weight:900;background:#0f3a26;color:#5be39a;border:1px solid #1a9e5c}
+  .disp-badge.zero{background:transparent;color:#6b8aaa;border-color:#2a4560;font-weight:600}
+  .disp-badge.negativo{background:#3a0f0f;color:#ff8a8a;border-color:#c0392b}
+  .popup-numero.disp{border:2px solid #1a9e5c}
+  .popup-numero.disp b{color:#5be39a}
+  .popup-numero.disp.negativo{border-color:#c0392b}
+  .popup-numero.disp.negativo b{color:#ff8a8a}
+  .fonte-prodotta{font-size:11px;color:#9fb8d0;margin-top:-4px}
   .barra-avanzamento{background:#132a42;border-radius:4px;height:8px;overflow:hidden;width:100%}
   .barra-avanzamento > div{height:100%;background:#2589c7}
   .pct{font-size:10px;color:#9fb8d0;margin-top:3px}
@@ -138,6 +146,26 @@ async function caricaCodiciInterni(codici){
     Object.assign(codiciInterni, await r.json());
   }catch(e){}
 }
+// PRODOTTA da MasterWork (Mauri, 02/12/2026): pezzi dichiarati dagli operai nell'ULTIMA fase dell'articolo,
+// contati dalla data dell'ordine attivo piu' vecchio di quel codice. Se MasterWork non risponde o il codice non ha
+// un codice interno, resta la Prodotta degli OP di IronProduction.
+let prodottoMW = {};
+async function caricaProdottoMW(gruppi){
+  const dal = {};
+  gruppi.forEach(g => g.ordini.forEach(o => o.righe.forEach(r => {
+    const d = o.data || null;
+    if(!(r.codice in dal)) dal[r.codice] = d;
+    else if(d && (!dal[r.codice] || d < dal[r.codice])) dal[r.codice] = d;
+  })));
+  if(!Object.keys(dal).length){ prodottoMW = {}; return; }
+  try{
+    const r = await fetch('/api/masterwork/prodotto-ultima-fase', {method:'POST', headers:{'Content-Type':'application/json'},
+                                                                   body: JSON.stringify({codici: dal})});
+    const j = await r.json();
+    if(j && j.ok) prodottoMW = j.prodotto || {};
+  }catch(e){}
+}
+const fmtQ = x => Math.round(x * 1000) / 1000;
 // Popup: foto grande + riepilogo della riga (richiesta di Mauri, 28/11/2026)
 let righeLive = [];
 let elencoStampa = {SALDATURA: [], STELLE: []};
@@ -168,12 +196,14 @@ function apriPopup(i){
       ${r.revisione ? `<div class="popup-sezione gialla">🔁 <b>DA REVISIONARE</b>${r.revisione.nota ? ': ' + esc(r.revisione.nota) : ''}</div>` : ''}
       <div class="popup-numero"><span>Q.tà ordinata</span><b>${r.quantita}</b></div>
       <div class="popup-numero"><span>Q.tà prodotta</span><b>${r.quantita_prodotta}</b></div>
+      <div class="fonte-prodotta">${esc(r.fonte_prodotta)}</div>
       <div class="popup-numero"><span>Q.tà consegnata</span><b>${r.quantita_evasa}</b></div>
-      <div class="popup-numero saldo ${r.saldo_da_produrre <= 0 ? 'completo' : ''}"><span>Saldo</span><b>${r.saldo_da_produrre}</b></div>
+      <div class="popup-numero disp ${r.disponibile < 0 ? 'negativo' : ''}"><span>Disponibile a magazzino</span><b>${r.disponibile}</b></div>
+      <div class="popup-numero saldo ${r.saldo_da_produrre <= 0 ? 'completo' : ''}"><span>Saldo da produrre</span><b>${r.saldo_da_produrre}</b></div>
       <div class="popup-tempi-titolo">📑 Ordini di riferimento (${r.parti.length})</div>
       <div class="ord-rif">${r.parti.map(({o, r: x}) => `<div class="ord-rif-riga">
         <b>${esc(o.numero_ordine)}</b>${o.rif_cliente ? ' · ' + esc(o.rif_cliente) : ''}${o.sospeso ? ' <span class="tag tag-sospeso">⏸ SOSPESO</span>' : ''}
-        <div class="num">ordinata ${x.quantita} · prodotta ${x.quantita_prodotta} · evasa ${x.quantita_evasa} · <b style="color:${x.saldo_da_produrre > 0 ? '#e0a800' : '#1a9e5c'}">saldo ${x.saldo_da_produrre}</b></div></div>`).join('')}</div>
+        <div class="num">ordinata ${x.quantita} · prodotta ${x.prodotta_vista} · evasa ${x.quantita_evasa} · <b style="color:${x.saldo_vista > 0 ? '#e0a800' : '#1a9e5c'}">saldo ${x.saldo_vista}</b></div></div>`).join('')}</div>
       <a class="popup-chiudi popup-stampa" href="/conto-lavoro/etichetta/${r.riga_id}?righe=${r.parti.map(p => p.r.riga_id).join(',')}${interno ? '&interno=' + encodeURIComponent(interno) : ''}" target="_blank" rel="noopener">🖨️ Stampa etichetta</a>
       <button class="popup-chiudi" onclick="chiudiPopup()">✕ Chiudi</button>
     </div>`;
@@ -220,10 +250,10 @@ function stampaElenco(){
       .sort((a, b) => a.g.cliente.localeCompare(b.g.cliente) || a.codice.localeCompare(b.codice));
     if(!aperte.length) return '';
     return `<h2>${titolo}</h2><table><thead><tr><th>Cliente</th><th>Codice</th><th>Cod. interno</th><th>Descrizione</th><th>Ordini</th>
-      <th>Ord.</th><th>Prod.</th><th>Evasa</th><th>Saldo</th></tr></thead><tbody>${aperte.map(m => `<tr>
+      <th>Ord.</th><th>Prod.</th><th>Evasa</th><th>Disp. mag.</th><th>Saldo</th></tr></thead><tbody>${aperte.map(m => `<tr>
         <td>${esc(m.g.cliente)}</td><td><b>${esc(m.codice)}</b></td><td>${esc(codiciInterni[m.codice] || '—')}</td><td>${esc(m.descrizione)}</td>
         <td>${m.parti.map(({o}) => esc(o.numero_ordine)).join(', ')}</td>
-        <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n">${m.quantita_evasa}</td><td class="n"><b>${m.saldo_da_produrre}</b></td></tr>`).join('')}</tbody></table>`;
+        <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n">${m.quantita_evasa}</td><td class="n">${m.disponibile}</td><td class="n"><b>${m.saldo_da_produrre}</b></td></tr>`).join('')}</tbody></table>`;
   };
   const corpo = blocco('🔧 SALDATURA', elencoStampa.SALDATURA) + blocco('⭐ STELLE', elencoStampa.STELLE);
   const w = window.open('', '_blank');
@@ -271,14 +301,14 @@ async function carica(){
   {
     const codici = [...new Set(gruppi.flatMap(g => g.ordini.flatMap(o => o.righe.map(r => r.codice))))];
     await caricaCodiciInterni(codici);
-    await caricaAnomalie(codici);
+    await Promise.all([caricaAnomalie(codici), caricaProdottoMW(gruppi)]);
   }
   if(!Array.isArray(gruppi) || !gruppi.length){
     box.innerHTML = '<div class="vuoto">Nessun ordine confermato al momento.</div>';
     return;
   }
   const intestazione = `<tr>
-      <th style="width:26%">Codice</th><th>Cod. interno</th><th>Ordine</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo</th><th style="width:16%">Avanzamento</th>
+      <th style="width:26%">Codice</th><th>Cod. interno</th><th>Ordine</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th title="Prodotta meno consegnata">Disponibile<br>a magazzino</th><th>Saldo</th><th style="width:16%">Avanzamento</th>
     </tr>`;
   righeLive = [];
   // Una riga per codice: se lo stesso codice e' su piu' ordini del cliente le righe si riuniscono e si sommano;
@@ -298,10 +328,29 @@ async function carica(){
       m.ha_foto = m.ha_foto || r.ha_foto;
     }));
     return [...mappa.values()].map(m => {
-      const arr = x => Math.round(x * 1000) / 1000;
-      m.quantita = arr(m.quantita); m.quantita_prodotta = arr(m.quantita_prodotta); m.quantita_evasa = arr(m.quantita_evasa);
-      m.saldo_da_produrre = arr(m.parti.reduce((t, {r}) => t + r.saldo_da_produrre, 0));
-      m.pct = m.quantita > 0 ? Math.round(Math.min(100, m.quantita_prodotta / m.quantita * 100)) : 100;
+      const arr = fmtQ;
+      // PRODOTTA del codice contata UNA volta: la Prodotta automatica e' il totale del codice, uguale su ogni riga
+      // d'ordine — sommarla per ogni ordine dello stesso codice la moltiplicava. Le correzioni manuali di una riga
+      // restano di quella riga.
+      const manuali = m.parti.filter(({r}) => r.prodotta_manuale);
+      const auto = m.parti.filter(({r}) => !r.prodotta_manuale);
+      const mw = prodottoMW[m.codice];
+      const totaleAuto = mw ? mw.pezzi : (auto.length ? auto[0].r.quantita_prodotta : 0);
+      m.fonte_prodotta = mw
+        ? 'Da MasterWork: ' + mw.dettaglio.map(d => `${d.interno} ultima fase ${d.fase} ${d.pezzi} pz`).join(' + ')
+        : 'Dagli ordini di produzione di IronProduction';
+      if(manuali.length) m.fonte_prodotta += ` · ${manuali.length === m.parti.length ? 'tutte le righe' : manuali.length + ' righe'} corrette a mano`;
+      m.quantita_prodotta = arr(manuali.reduce((t, {r}) => t + r.quantita_prodotta, 0) + (auto.length ? totaleAuto : 0));
+      // ripartizione della Prodotta automatica sugli ordini, dal piu' vecchio, solo per il dettaglio nel popup
+      let resto = totaleAuto;
+      [...auto].sort((a, b) => String(a.o.data || '').localeCompare(String(b.o.data || '')) || a.r.riga_id - b.r.riga_id)
+        .forEach(({r}, i, lista) => { const q = i === lista.length - 1 ? resto : Math.min(resto, r.quantita); r.prodotta_vista = arr(Math.max(q, 0)); resto -= q; });
+      m.parti.forEach(({r}) => { if(r.prodotta_manuale) r.prodotta_vista = r.quantita_prodotta; r.saldo_vista = arr(r.quantita - r.prodotta_vista); });
+      m.quantita = arr(m.quantita); m.quantita_evasa = arr(m.quantita_evasa);
+      m.saldo_da_produrre = arr(m.quantita - m.quantita_prodotta);
+      // DISPONIBILE A MAGAZZINO = prodotto meno consegnato (Mauri, 02/12/2026)
+      m.disponibile = arr(m.quantita_prodotta - m.quantita_evasa);
+      m.pct = m.quantita > 0 ? Math.round(Math.min(100, Math.max(0, m.quantita_prodotta) / m.quantita * 100)) : 100;
       m.riga_id = m.parti[0].r.riga_id;
       m.tutti_sospesi = m.parti.every(({o}) => o.sospeso);
       m.n_sospesi = m.parti.filter(({o}) => o.sospeso).length;
@@ -334,6 +383,7 @@ async function carica(){
       <td>${m.quantita}</td>
       <td>${m.quantita_prodotta}</td>
       <td>${m.quantita_evasa}</td>
+      <td><span class="disp-badge ${m.disponibile < 0 ? 'negativo' : (m.disponibile === 0 ? 'zero' : '')}" title="${esc(m.fonte_prodotta)}">${m.disponibile}</span></td>
       <td><span class="saldo-badge ${m.saldo_da_produrre <= 0 ? 'completo' : ''}">${m.saldo_da_produrre}</span></td>
       <td>
         <div class="barra-avanzamento"><div style="width:${m.pct}%"></div></div>

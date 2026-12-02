@@ -1310,6 +1310,135 @@ def api_masterwork_anomalie():
     return jsonify(ok=True, anomalie=anomalie)
 
 
+_ANOMALIE_TEMPI_MW_CACHE = {'t': 0, 'dati': None}
+
+
+@pp_bp.route('/api/masterwork/anomalie-tempi', methods=['POST'])
+def api_masterwork_anomalie_tempi():
+    """Segnalazioni di TEMPO fatte dagli operai dal cellulare di MasterWork (tempo previsto contro tempo
+    reale + motivo) per i codici del Conto Lavoro: {"codici": [codici cliente]}. Diverse dalle segnalazioni
+    libere (/api/masterwork/anomalie), che restano solo su MasterWork."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    codici = [str(c).strip() for c in ((request.get_json(silent=True) or {}).get('codici') or []) if str(c).strip()]
+    codici = list(dict.fromkeys(codici))[:300]
+    url_mw = current_app.config.get('MASTERWORK_URL', '').rstrip('/')
+    if not url_mw:
+        return jsonify(ok=False, error='MASTERWORK_URL non impostato', anomalie=[])
+    app = current_app._get_current_object()
+
+    def uno(c):
+        with app.app_context():
+            return c, _info_masterwork(c)['codice_interno']
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        interni = dict(ex.map(uno, codici))
+    per_interno = {}
+    for c, i in interni.items():
+        for pezzo in (i or '').split(','):
+            if pezzo.strip():
+                per_interno.setdefault(pezzo.strip().upper(), []).append(c)
+
+    if time.time() - _ANOMALIE_TEMPI_MW_CACHE['t'] > 30 or _ANOMALIE_TEMPI_MW_CACHE['dati'] is None:
+        try:
+            r = requests.get(f'{url_mw}/api/analytics/anomalie_tempi', params={'tutte': '1', 'giorni': '120'}, timeout=6)
+            dati = r.json() if r.ok else None
+        except (requests.exceptions.RequestException, ValueError):
+            dati = None
+        if not isinstance(dati, list):
+            # MasterWork non risponde o non ha ancora l'endpoint: nessuna anomalia di tempo, il LIVE funziona uguale
+            return jsonify(ok=False, error='MasterWork non risponde', anomalie=[])
+        _ANOMALIE_TEMPI_MW_CACHE.update(t=time.time(), dati=dati)
+    anomalie = []
+    for a in _ANOMALIE_TEMPI_MW_CACHE['dati'] or []:
+        if a.get('letta'):
+            continue
+        legati = per_interno.get((a.get('codice_interno') or '').strip().upper())
+        if legati:
+            anomalie.append({**a, 'codici': legati})
+    return jsonify(ok=True, anomalie=anomalie)
+
+
+_PRODOTTO_MW_CACHE = {}   # chiave richiesta -> (istante, risposta)
+
+
+@pp_bp.route('/api/masterwork/prodotto-ultima-fase', methods=['POST'])
+def api_masterwork_prodotto_ultima_fase():
+    """PRODOTTA del LIVE Conto Lavoro letta da MasterWork (Mauri, 02/12/2026): pezzi dichiarati dagli operai
+    nell'ULTIMA fase dell'articolo (per i prodotti di saldatura, l'ultima fase di saldatura).
+    Corpo: {"codici": {"<codice cliente>": "YYYY-MM-DD" (da quando contare) | null}}.
+    Risposta: {"ok": true, "prodotto": {"<codice cliente>": {"pezzi": 120, "dettaglio": [{interno, fase, pezzi}]}}}.
+    Un codice senza codice interno in MasterWork non compare: il LIVE usa allora la Prodotta degli OP."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    grezzi = (request.get_json(silent=True) or {}).get('codici') or {}
+    if isinstance(grezzi, list):
+        grezzi = {c: None for c in grezzi}
+    richiesta = {}
+    for c, dal in list(grezzi.items())[:300]:
+        c = str(c or '').strip()
+        if c:
+            richiesta[c] = str(dal or '').strip()[:10] or None
+    url_mw = current_app.config.get('MASTERWORK_URL', '').rstrip('/')
+    if not url_mw:
+        return jsonify(ok=False, error='MASTERWORK_URL non impostato', prodotto={})
+    if not richiesta:
+        return jsonify(ok=True, prodotto={})
+    chiave = repr(sorted(richiesta.items()))
+    in_cache = _PRODOTTO_MW_CACHE.get(chiave)
+    if in_cache and time.time() - in_cache[0] < 30:
+        return jsonify(ok=True, prodotto=in_cache[1])
+    app = current_app._get_current_object()
+
+    def uno(c):
+        with app.app_context():
+            return c, _info_masterwork(c)['codice_interno']
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        interni = dict(ex.map(uno, list(richiesta)))
+    per_codice = {}      # codice cliente -> [interni]
+    dal_interno = {}     # interno -> data piu' vecchia richiesta
+    for c, i in interni.items():
+        lista = [x.strip().upper() for x in (i or '').split(',') if x.strip()]
+        if not lista:
+            continue
+        per_codice[c] = lista
+        for x in lista:
+            d = richiesta[c] or '1900-01-01'
+            dal_interno[x] = min(dal_interno.get(x, d), d)
+    prodotto = {}
+    if dal_interno:
+        try:
+            r = requests.post(f'{url_mw}/api/analytics/prodotto_ultima_fase', json={'codici': dal_interno}, timeout=8)
+            dati = r.json() if r.ok else None
+        except (requests.exceptions.RequestException, ValueError):
+            dati = None
+        if not isinstance(dati, dict):
+            # MasterWork non risponde o non ha ancora l'endpoint: il LIVE resta sulla Prodotta degli OP
+            return jsonify(ok=False, error='MasterWork non risponde', prodotto={})
+        for c, lista in per_codice.items():
+            dettaglio = [{'interno': x, 'fase': (dati.get(x) or {}).get('descrizione_fase') or (dati.get(x) or {}).get('ultima_fase') or '',
+                          'pezzi': int((dati.get(x) or {}).get('pezzi') or 0)} for x in lista if x in dati]
+            if dettaglio:
+                prodotto[c] = {'pezzi': sum(d['pezzi'] for d in dettaglio), 'dettaglio': dettaglio}
+    _PRODOTTO_MW_CACHE.clear()
+    _PRODOTTO_MW_CACHE[chiave] = (time.time(), prodotto)
+    return jsonify(ok=True, prodotto=prodotto)
+
+
+@pp_bp.route('/api/masterwork/anomalie-tempi/segna-lette', methods=['POST'])
+def api_masterwork_anomalie_tempi_segna_lette():
+    """Dopo "E' stato risolto" nel Conto Lavoro: la segnalazione di tempo risulta letta anche su MasterWork."""
+    ids = [int(i) for i in ((request.get_json(silent=True) or {}).get('ids') or []) if str(i).isdigit()]
+    url_mw = current_app.config.get('MASTERWORK_URL', '').rstrip('/')
+    if not ids or not url_mw:
+        return jsonify(ok=False)
+    try:
+        r = requests.post(f'{url_mw}/api/analytics/anomalie_tempi/segna_lette', json={'ids': ids}, timeout=6)
+        _ANOMALIE_TEMPI_MW_CACHE['t'] = 0
+        return jsonify(ok=r.ok)
+    except requests.exceptions.RequestException:
+        return jsonify(ok=False)
+
+
 @pp_bp.route('/api/masterwork/anomalie/segna-lette', methods=['POST'])
 def api_masterwork_anomalie_segna_lette():
     """Dopo "È stato risolto" nel Conto Lavoro: l'anomalia sparisce anche dall'alert di Angelo su MasterWork."""
