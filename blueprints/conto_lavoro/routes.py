@@ -1805,13 +1805,23 @@ def pagina_etichetta(riga_id):
     from urllib.parse import quote
     riga = db.session.get(ClOrdineRiga, riga_id) or abort(404)
     ordine = riga.ordine
+    # Codice presente su piu' ordini del cliente (righe unite nel LIVE): ?righe=1,2 -> stessi articolo e cliente
+    righe = [riga]
+    for x in str(request.args.get('righe') or '').split(','):
+        if x.strip().isdigit() and int(x) != riga.id:
+            altra = db.session.get(ClOrdineRiga, int(x))
+            if altra and altra.articolo_id == riga.articolo_id:
+                righe.append(altra)
+    ordini_numeri = ' · '.join(dict.fromkeys(r.ordine.numero_ordine for r in righe if r.ordine and r.ordine.numero_ordine))
+    totale_ordinato = sum(float(r.quantita) for r in righe)
     interni = [i.strip() for i in (request.args.get('interno') or '').split(',') if i.strip()][:3]
     url_mw = (current_app.config.get('MASTERWORK_URL') or '').rstrip('/')
     qr = [{'codice': i, 'svg': _qr_svg(f'{url_mw}/avvio_da_qr/{quote(i, safe="")}' if url_mw else i)} for i in interni]
     return render_template('conto_lavoro/etichetta.html', riga=riga, ordine=ordine,
                            cliente=ordine.cliente.ragione_sociale if ordine.cliente else '',
                            codice=riga.articolo.codice if riga.articolo else '', qr=qr,
-                           senza_url=not url_mw, quantita_ordinata=float(riga.quantita))
+                           senza_url=not url_mw, quantita_ordinata=totale_ordinato,
+                           ordini_numeri=ordini_numeri, piu_ordini=len(righe) > 1)
 
 
 @cl_bp.get('/api/live')

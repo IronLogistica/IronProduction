@@ -95,11 +95,16 @@
   .sezione-lavorazione small{font-size:11px;font-weight:600;color:var(--text-dim);margin-left:8px}
   a.popup-stampa{display:block;text-align:center;text-decoration:none;background:#1f8f55;margin-bottom:8px}
   .popup-stampa + .popup-chiudi{margin-top:0}
+  .btn-stampa-elenco{margin-left:14px;vertical-align:middle;background:#1f8f55;color:#fff;border:0;border-radius:8px;padding:6px 14px;font-weight:800;font-size:13px;cursor:pointer}
+  .ord-rif{display:flex;flex-direction:column;gap:6px;max-height:190px;overflow:auto}
+  .ord-rif-riga{background:#0f2237;border-radius:8px;padding:7px 10px;font-size:12px}
+  .ord-rif-riga b{font-size:14px;color:#fff}
+  .ord-rif-riga .num{color:#9fb8d0;margin-top:2px}
   .vuoto{color:var(--text-dim);font-style:italic;padding:20px;text-align:center}
 </style>
 </head>
 <body>
-<h1>🔴 LIVE Conto lavoro</h1>
+<h1>🔴 LIVE Conto lavoro <button type="button" class="btn-stampa-elenco" onclick="stampaElenco()" title="Stampa al volo tutti i codici ancora da produrre">🖨️ Stampa elenco</button></h1>
 <div class="sottotitolo" id="sottotitolo">Aggiornamento automatico ogni 20 secondi.</div>
 {% if postazione %}<a href="/conto-lavoro/live/sblocca" title="Sblocca (PIN di Angelo)"
    style="position:fixed;right:10px;bottom:8px;font-size:14px;opacity:.35;text-decoration:none">🔒</a>{% endif %}
@@ -135,12 +140,14 @@ async function caricaCodiciInterni(codici){
 }
 // Popup: foto grande + riepilogo della riga (richiesta di Mauri, 28/11/2026)
 let righeLive = [];
+let elencoStampa = {SALDATURA: [], STELLE: []};
 function srcFoto(r){
   return r.ha_foto ? `/conto-lavoro/api/articoli/${r.articolo_id}/foto` : `/api/masterwork/foto/${encodeURIComponent(r.codice)}`;
 }
 function apriPopup(i){
-  const {g, o, r} = righeLive[i] || {};
+  const r = righeLive[i];
   if(!r) return;
+  const g = r.g;
   const interno = codiciInterni[r.codice];
   document.getElementById('popup-box').classList.remove('semplice');
   document.getElementById('popup-box').innerHTML = `
@@ -156,14 +163,18 @@ function apriPopup(i){
       <div class="popup-codice">${esc(r.codice)}</div>
       ${interno ? `<div class="popup-interno">Cod. interno: ${esc(interno)}</div>` : ''}
       <div class="popup-descr">${esc(r.descrizione)}</div>
-      <div class="popup-rif">👥 ${esc(g.cliente)} · Ordine ${esc(o.numero_ordine)}${o.rif_cliente ? ' · ' + esc(o.rif_cliente) : ''}</div>
-      ${o.sospeso ? `<div class="popup-sezione rossa">⏸ <b>ORDINE SOSPESO</b> — non produrre finché non viene riattivato</div>` : ''}
+      <div class="popup-rif">👥 ${esc(g.cliente)}</div>
+      ${r.tutti_sospesi ? `<div class="popup-sezione rossa">⏸ <b>${r.parti.length > 1 ? 'TUTTI GLI ORDINI SONO SOSPESI' : 'ORDINE SOSPESO'}</b> — non produrre finché non viene riattivato</div>` : ''}
       ${r.revisione ? `<div class="popup-sezione gialla">🔁 <b>DA REVISIONARE</b>${r.revisione.nota ? ': ' + esc(r.revisione.nota) : ''}</div>` : ''}
       <div class="popup-numero"><span>Q.tà ordinata</span><b>${r.quantita}</b></div>
       <div class="popup-numero"><span>Q.tà prodotta</span><b>${r.quantita_prodotta}</b></div>
       <div class="popup-numero"><span>Q.tà consegnata</span><b>${r.quantita_evasa}</b></div>
       <div class="popup-numero saldo ${r.saldo_da_produrre <= 0 ? 'completo' : ''}"><span>Saldo</span><b>${r.saldo_da_produrre}</b></div>
-      <a class="popup-chiudi popup-stampa" href="/conto-lavoro/etichetta/${r.riga_id}${interno ? '?interno=' + encodeURIComponent(interno) : ''}" target="_blank" rel="noopener">🖨️ Stampa etichetta</a>
+      <div class="popup-tempi-titolo">📑 Ordini di riferimento (${r.parti.length})</div>
+      <div class="ord-rif">${r.parti.map(({o, r: x}) => `<div class="ord-rif-riga">
+        <b>${esc(o.numero_ordine)}</b>${o.rif_cliente ? ' · ' + esc(o.rif_cliente) : ''}${o.sospeso ? ' <span class="tag tag-sospeso">⏸ SOSPESO</span>' : ''}
+        <div class="num">ordinata ${x.quantita} · prodotta ${x.quantita_prodotta} · evasa ${x.quantita_evasa} · <b style="color:${x.saldo_da_produrre > 0 ? '#e0a800' : '#1a9e5c'}">saldo ${x.saldo_da_produrre}</b></div></div>`).join('')}</div>
+      <a class="popup-chiudi popup-stampa" href="/conto-lavoro/etichetta/${r.riga_id}?righe=${r.parti.map(p => p.r.riga_id).join(',')}${interno ? '&interno=' + encodeURIComponent(interno) : ''}" target="_blank" rel="noopener">🖨️ Stampa etichetta</a>
       <button class="popup-chiudi" onclick="chiudiPopup()">✕ Chiudi</button>
     </div>`;
   document.getElementById('popup').classList.add('aperto');
@@ -200,6 +211,35 @@ async function caricaTempi(r){
       <div class="fase-nome">Per il saldo<div class="fase-desc">${saldo} pz da produrre</div></div>
       <div class="fase-min">${fmtOre(d.totale_minuti * saldo)}</div>
     </div>` : ''}`;
+}
+// Stampa al volo: tutti i codici ancora da produrre (saldo > 0), una riga per codice, divisi Saldatura / Stelle.
+function stampaElenco(){
+  const oggi = new Date().toLocaleString('it-IT', {timeZone: 'Europe/Rome', dateStyle: 'short', timeStyle: 'short'});
+  const blocco = (titolo, righe) => {
+    const aperte = righe.filter(m => m.saldo_da_produrre > 0 && !m.tutti_sospesi)
+      .sort((a, b) => a.g.cliente.localeCompare(b.g.cliente) || a.codice.localeCompare(b.codice));
+    if(!aperte.length) return '';
+    return `<h2>${titolo}</h2><table><thead><tr><th>Cliente</th><th>Codice</th><th>Cod. interno</th><th>Descrizione</th><th>Ordini</th>
+      <th>Ord.</th><th>Prod.</th><th>Evasa</th><th>Saldo</th></tr></thead><tbody>${aperte.map(m => `<tr>
+        <td>${esc(m.g.cliente)}</td><td><b>${esc(m.codice)}</b></td><td>${esc(codiciInterni[m.codice] || '—')}</td><td>${esc(m.descrizione)}</td>
+        <td>${m.parti.map(({o}) => esc(o.numero_ordine)).join(', ')}</td>
+        <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n">${m.quantita_evasa}</td><td class="n"><b>${m.saldo_da_produrre}</b></td></tr>`).join('')}</tbody></table>`;
+  };
+  const corpo = blocco('🔧 SALDATURA', elencoStampa.SALDATURA) + blocco('⭐ STELLE', elencoStampa.STELLE);
+  const w = window.open('', '_blank');
+  if(!w){ alert('Il browser ha bloccato la finestra di stampa: consentila per questo sito.'); return; }
+  w.document.write(`<!DOCTYPE html><html lang="it"><head><meta charset="UTF-8"><title>Codici in produzione</title><style>
+    @page{size:A4 landscape;margin:10mm} body{font-family:Arial,sans-serif;color:#000;margin:0;padding:8px}
+    h1{font-size:20px;margin:0 0 2px} .sub{font-size:12px;color:#444;margin-bottom:8px} h2{font-size:16px;margin:14px 0 4px}
+    table{width:100%;border-collapse:collapse;font-size:12px} th,td{border:1px solid #000;padding:4px 6px;text-align:left;vertical-align:top}
+    th{background:#ddd} td.n{text-align:right;white-space:nowrap} tr{break-inside:avoid}
+    .azioni{margin-bottom:10px} .azioni button{padding:10px 18px;font-size:15px;font-weight:700}
+    @media print{.azioni{display:none} *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  </style></head><body><div class="azioni"><button onclick="window.print()">🖨️ Stampa</button></div>
+  <h1>Codici in produzione — Conto lavoro</h1><div class="sub">Da produrre (saldo > 0, ordini non sospesi) · stampato il ${esc(oggi)}</div>
+  ${corpo || '<p>Nessun codice da produrre.</p>'}</body></html>`);
+  w.document.close();
+  setTimeout(() => { try{ w.focus(); w.print(); }catch(e){} }, 400);
 }
 function chiudiPopup(){ document.getElementById('popup').classList.remove('aperto'); }
 document.addEventListener('keydown', e => { if(e.key === 'Escape') chiudiPopup(); });
@@ -241,40 +281,75 @@ async function carica(){
       <th style="width:26%">Codice</th><th>Cod. interno</th><th>Ordine</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo</th><th style="width:16%">Avanzamento</th>
     </tr>`;
   righeLive = [];
-  const rigaHtml = (g, o, r) => { const i = righeLive.push({g, o, r}) - 1; return `
-    <tr class="${o.sospeso ? 'sospeso' : ''}">
+  // Una riga per codice: se lo stesso codice e' su piu' ordini del cliente le righe si riuniscono e si sommano;
+  // gli ordini di riferimento si vedono nel popup del codice (richiesta di Mauri, 02/12/2026).
+  const unisci = (g, tipo) => {
+    const mappa = new Map();
+    g.ordini.forEach(o => o.righe.filter(r => (r.lavorazione || 'SALDATURA') === tipo).forEach(r => {
+      let m = mappa.get(r.codice);
+      if(!m){
+        m = {g, codice: r.codice, descrizione: r.descrizione, articolo_id: r.articolo_id, ha_foto: r.ha_foto,
+             revisione: null, lavorazione: tipo, parti: [], quantita: 0, quantita_prodotta: 0, quantita_evasa: 0};
+        mappa.set(r.codice, m);
+      }
+      m.parti.push({o, r});
+      m.quantita += r.quantita; m.quantita_prodotta += r.quantita_prodotta; m.quantita_evasa += r.quantita_evasa;
+      if(r.revisione && !m.revisione) m.revisione = r.revisione;
+      m.ha_foto = m.ha_foto || r.ha_foto;
+    }));
+    return [...mappa.values()].map(m => {
+      const arr = x => Math.round(x * 1000) / 1000;
+      m.quantita = arr(m.quantita); m.quantita_prodotta = arr(m.quantita_prodotta); m.quantita_evasa = arr(m.quantita_evasa);
+      m.saldo_da_produrre = arr(m.parti.reduce((t, {r}) => t + r.saldo_da_produrre, 0));
+      m.pct = m.quantita > 0 ? Math.round(Math.min(100, m.quantita_prodotta / m.quantita * 100)) : 100;
+      m.riga_id = m.parti[0].r.riga_id;
+      m.tutti_sospesi = m.parti.every(({o}) => o.sospeso);
+      m.n_sospesi = m.parti.filter(({o}) => o.sospeso).length;
+      return m;
+    });
+  };
+  const cellaOrdine = m => {
+    if(m.parti.length === 1){
+      const {o} = m.parti[0];
+      return `${esc(o.numero_ordine)}${o.rif_cliente ? `<div class="descr">${esc(o.rif_cliente)}</div>` : ''}${o.sospeso ? `<span class="tag tag-sospeso">⏸ SOSPESO</span>` : ''}`;
+    }
+    return `<b>${m.parti.length} ordini</b><div class="descr">${m.parti.map(({o}) => esc(o.numero_ordine)).join(' · ')}</div>
+      ${m.n_sospesi ? `<span class="tag tag-sospeso">⏸ ${m.n_sospesi} SOSPES${m.n_sospesi === 1 ? 'O' : 'I'}</span>` : ''}`;
+  };
+  const rigaHtml = m => { const i = righeLive.push(m) - 1; return `
+    <tr class="${m.tutti_sospesi ? 'sospeso' : ''}">
       <td class="codice-cella" onclick="apriPopup(${i})" title="Clicca per ingrandire">
-        ${r.ha_foto
-          ? `<img class="miniatura" src="/conto-lavoro/api/articoli/${r.articolo_id}/foto" loading="lazy">`
-          : `<img class="miniatura" src="/api/masterwork/foto/${encodeURIComponent(r.codice)}" loading="lazy"
+        ${m.ha_foto
+          ? `<img class="miniatura" src="/conto-lavoro/api/articoli/${m.articolo_id}/foto" loading="lazy">`
+          : `<img class="miniatura" src="/api/masterwork/foto/${encodeURIComponent(m.codice)}" loading="lazy"
                  onerror="this.outerHTML='<div class=&quot;miniatura-vuota&quot;>📦</div>'">`}
-        <div><div class="codice">${esc(r.codice)}</div><div class="descr">${esc(r.descrizione)}</div>
-          ${r.revisione ? `<span class="tag tag-revisione" title="${esc(r.revisione.nota)}">🔁 DA REVISIONARE</span>` : ''}
-          ${anomaliePerCodice(r.codice).length ? `<span class="tag tag-anomalia">⚠️ ${anomaliePerCodice(r.codice).length} ANOMALIA</span>` : ''}</div>
+        <div><div class="codice">${esc(m.codice)}</div><div class="descr">${esc(m.descrizione)}</div>
+          ${m.revisione ? `<span class="tag tag-revisione" title="${esc(m.revisione.nota)}">🔁 DA REVISIONARE</span>` : ''}
+          ${anomaliePerCodice(m.codice).length ? `<span class="tag tag-anomalia">⚠️ ${anomaliePerCodice(m.codice).length} ANOMALIA</span>` : ''}</div>
       </td>
-      <td>${codiciInterni[r.codice]
-            ? `<span class="cod-interno">${esc(codiciInterni[r.codice])}</span>`
+      <td>${codiciInterni[m.codice]
+            ? `<span class="cod-interno">${esc(codiciInterni[m.codice])}</span>`
             : `<span class="cod-interno manca">—</span>`}</td>
-      <td class="cella-ordine">${esc(o.numero_ordine)}${o.rif_cliente ? `<div class="descr">${esc(o.rif_cliente)}</div>` : ''}
-        ${o.sospeso ? `<span class="tag tag-sospeso">⏸ SOSPESO</span>` : ''}</td>
-      <td>${r.quantita}</td>
-      <td>${r.quantita_prodotta}</td>
-      <td>${r.quantita_evasa}</td>
-      <td><span class="saldo-badge ${r.saldo_da_produrre <= 0 ? 'completo' : ''}">${r.saldo_da_produrre}</span></td>
+      <td class="cella-ordine">${cellaOrdine(m)}</td>
+      <td>${m.quantita}</td>
+      <td>${m.quantita_prodotta}</td>
+      <td>${m.quantita_evasa}</td>
+      <td><span class="saldo-badge ${m.saldo_da_produrre <= 0 ? 'completo' : ''}">${m.saldo_da_produrre}</span></td>
       <td>
-        <div class="barra-avanzamento"><div style="width:${r.pct}%"></div></div>
-        <div class="pct">${r.pct}%</div>
+        <div class="barra-avanzamento"><div style="width:${m.pct}%"></div></div>
+        <div class="pct">${m.pct}%</div>
       </td>
     </tr>`; };
-  const tabella = righe => `<table><thead>${intestazione}</thead><tbody>${righe.map(({g, o, r}) => rigaHtml(g, o, r)).join('')}</tbody></table>`;
+  const tabella = righe => `<table><thead>${intestazione}</thead><tbody>${righe.map(rigaHtml).join('')}</tbody></table>`;
 
   // Due sezioni: SALDATURA e STELLE (flag del codice nel magazzino, dalla 0009). Chi non e' flaggato e' saldatura.
+  elencoStampa = {SALDATURA: [], STELLE: []};
   const sezione = (tipo, titolo, classe) => {
     const html = gruppi.map(g => {
-      // Righe di questo cliente per questa lavorazione, appiattite in un'unica lista — con tanti codici si
-      // divide su 2 colonne affiancate (richiesta di Mauri, 29/09/2026).
-      const righeFlat = g.ordini.flatMap(o => o.righe.filter(r => (r.lavorazione || 'SALDATURA') === tipo).map(r => ({g, o, r})));
+      // Una riga per codice, con tanti codici si divide su 2 colonne affiancate (richiesta di Mauri, 29/09/2026).
+      const righeFlat = unisci(g, tipo);
       if(!righeFlat.length) return '';
+      elencoStampa[tipo].push(...righeFlat);
       const meta = Math.ceil(righeFlat.length / 2);
       const colonne = righeFlat.length > 6 ? [righeFlat.slice(0, meta), righeFlat.slice(meta)] : [righeFlat];
       return `

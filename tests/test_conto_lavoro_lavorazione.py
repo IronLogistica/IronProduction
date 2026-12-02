@@ -98,3 +98,18 @@ class TestEtichetta(TestLavorazione):
             rid = ClOrdineRiga.query.first().id
         t = c.get(f'/conto-lavoro/etichetta/{rid}').get_data(as_text=True)
         self.assertIn('Codice interno MasterWork non disponibile', t)
+
+    def test_etichetta_codice_su_piu_ordini_somma_e_elenca_gli_ordini(self):
+        c = self._app(9)
+        with c.application.app_context():
+            from blueprints.conto_lavoro.models import ClOrdine, ClOrdineRiga
+            r1 = ClOrdineRiga.query.filter_by(articolo_id=self.art['STELLA-DX']).one()
+            o2 = ClOrdine(cliente_id=r1.ordine.cliente_id, numero_ordine='378/IS', stato='CONFERMATO')
+            db.session.add(o2); db.session.flush()
+            r2 = ClOrdineRiga(ordine_id=o2.id, n_riga=1, articolo_id=r1.articolo_id, descrizione='STELLA-DX', quantita=6)
+            db.session.add(r2); db.session.commit()
+            id1, id2 = r1.id, r2.id
+            altro = ClOrdineRiga.query.filter_by(articolo_id=self.art['CARCASSA-1']).one().id
+        t = c.get(f'/conto-lavoro/etichetta/{id1}?righe={id1},{id2},{altro}&interno=ES1-DX').get_data(as_text=True)
+        self.assertIn('368/IS · 378/IS', t)
+        self.assertIn('Ordinata: 16', t)           # 10 + 6; la riga di un altro codice e' ignorata

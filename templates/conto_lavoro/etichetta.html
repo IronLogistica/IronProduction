@@ -91,12 +91,12 @@
 
 <div class="due-col" style="margin-top:10px">
   <div class="campo">
-    <div class="campo-label">Ordine cliente</div>
-    <div class="rif-valore">{{ ordine.numero_ordine or '' }}</div>
+    <div class="campo-label">Ordin{{ 'i' if piu_ordini else 'e' }} cliente</div>
+    <div class="rif-valore">{{ ordini_numeri or ordine.numero_ordine or '' }}</div>
   </div>
   <div class="campo">
     <div class="campo-label">Rif. cliente</div>
-    <div class="rif-valore">{{ ordine.rif_cliente or '' }}</div>
+    <div class="rif-valore">{{ '' if piu_ordini else (ordine.rif_cliente or '') }}</div>
   </div>
 </div>
 
