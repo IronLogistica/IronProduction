@@ -271,7 +271,7 @@ COOKIE_TOTEM = 'ip_postazione_live'
 _TOTEM_GET = ('/conto-lavoro/live', '/conto-lavoro/api/live', '/conto-lavoro/api/anomalie-risolte',
               '/conto-lavoro/api/anomalie-angelo', '/conto-lavoro/etichetta/', '/api/masterwork/foto/', '/api/masterwork/tempi-standard/',
               '/favicon.ico', '/static/')
-_TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie')
+_TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie', '/api/masterwork/anomalie-tempi')
 
 
 def _consentito_alla_postazione(metodo, percorso):
