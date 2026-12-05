@@ -18,6 +18,9 @@ Regole di isolamento che valgono per tutto il modulo:
     creazione OP, nessun'altra funzione di produzione_pp viene mai chiamata
     da qui: solo una query di lettura su OrdineProduzione per mostrare
     "quanto è già stato dichiarato prodotto" nel dettaglio ordine.
+    Stessa eccezione (Mauri, 05/12/2026) per i MOVIMENTI del popup LIVE: le
+    dichiarazioni (EventoConsuntivoPP, con l'operatore) degli OP di quel
+    codice si leggono in SOLA LETTURA.
   - Le tabelle del modulo vivono nello schema Postgres 'conto_lavoro'
     (bind 'conto_lavoro'): le crea solo migra.py, mai db.create_all() all'avvio.
   - Feature flag CL_ENABLED: spento, il blueprint non viene nemmeno
@@ -32,14 +35,16 @@ import io
 from datetime import datetime
 
 import PyPDF2
+import hashlib
 import hmac
 import os
 from functools import wraps
+from urllib.parse import quote
 
 from flask import Blueprint, Response, abort, current_app, jsonify, redirect, render_template, request, session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from models import db, OrdineProduzione  # sola lettura, vedi eccezione documentata sopra
+from models import db, OrdineProduzione, EventoConsuntivoPP  # sola lettura, vedi eccezione documentata sopra
 from blueprints.conto_lavoro.importa_articoli import analizza_file, crea_modello_xlsx
 from blueprints.conto_lavoro.importa_ordine import estrai_dati_ordine
 from blueprints.conto_lavoro.models import (ClAudit, ClArticoloCliente, ClCliente, ClDdt, ClFattura,
@@ -47,7 +52,7 @@ from blueprints.conto_lavoro.models import (ClAudit, ClArticoloCliente, ClClient
                                             ClOrdineRiga, ClSchemaVersion, TRACCIAMENTI, UDM, _adesso,
                                             ClRigaRevisione, ClAnomaliaRisolta, ClAnomalia,
                                             ClTwDocumento, ClTwRiferimento, ClTwRiga, LAVORAZIONI,
-                                            ClOrdinePlurimensile, ClArticoloStato, STATI_ARTICOLO)
+                                            ClOrdinePlurimensile, ClArticoloStato, STATI_ARTICOLO, ClAllegato)
 from blueprints.conto_lavoro.importa_documenti import estrai_documenti
 
 VERSIONE_MODULO = 'ordini'
@@ -274,7 +279,7 @@ def pagina_magazzino():
 # ?capo=1 e il suo browser non viene bloccato.
 COOKIE_TOTEM = 'ip_postazione_live'
 _TOTEM_GET = ('/conto-lavoro/live', '/conto-lavoro/api/live', '/conto-lavoro/api/anomalie-risolte',
-              '/conto-lavoro/api/anomalie-angelo', '/conto-lavoro/etichetta/', '/api/masterwork/foto/', '/api/masterwork/tempi-standard/',
+              '/conto-lavoro/api/anomalie-angelo', '/conto-lavoro/etichetta/', '/api/masterwork/foto/', '/api/masterwork/tempi-standard/', '/conto-lavoro/api/disegni/',
               '/favicon.ico', '/static/')
 _TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie', '/api/masterwork/anomalie-tempi',
                '/api/masterwork/prodotto-ultima-fase', '/api/masterwork/tempi-standard')
@@ -284,7 +289,7 @@ def _consentito_alla_postazione(metodo, percorso):
     if percorso.startswith('/conto-lavoro/live/sblocca') or percorso == '/conto-lavoro/api/angelo/accesso':
         return True
     if metodo in ('GET', 'HEAD'):
-        if percorso.startswith('/conto-lavoro/api/articoli/') and percorso.endswith('/foto'):
+        if percorso.startswith('/conto-lavoro/api/articoli/') and percorso.endswith(('/foto', '/movimenti', '/disegni')):
             return True
         return any(percorso == p or (p.endswith('/') and percorso.startswith(p)) or percorso.startswith(p + '?')
                    for p in _TOTEM_GET) or percorso == '/conto-lavoro/live'
@@ -619,6 +624,123 @@ def api_foto_articolo_leggi(aid):
     if not foto:
         abort(404)
     return Response(base64.b64decode(foto.contenuto_base64), mimetype=foto.tipo_mime)
+
+
+# ── MOVIMENTI di magazzino e DISEGNI di un codice (Mauri, 05/12/2026) ──────
+# Popup del LIVE: carichi di produzione (dichiarazioni degli OP del codice, con
+# l'operatore) e scarichi con i DDT di vendita al cliente (Triple Watch).
+@cl_bp.get('/api/articoli/<int:aid>/movimenti')
+def api_movimenti_articolo(aid):
+    a = db.session.get(ClArticoloCliente, aid) or abort(404)
+    carichi = []
+    righe = (db.session.query(EventoConsuntivoPP, OrdineProduzione.codice)
+             .join(OrdineProduzione, OrdineProduzione.codice == EventoConsuntivoPP.op_code)
+             .filter(OrdineProduzione.codice_articolo == a.codice)
+             .order_by(EventoConsuntivoPP.timestamp_evento.desc()).limit(500).all())
+    for e, op in righe:
+        if not (e.pezzi_buoni or e.pezzi_scarto):
+            continue
+        carichi.append({'data': e.timestamp_evento.isoformat() if e.timestamp_evento else '', 'op': op,
+                        'fase': e.fase or '', 'componente': e.componente or '',
+                        'operatore': e.operatore or '', 'pezzi_buoni': e.pezzi_buoni or 0,
+                        'pezzi_scarto': e.pezzi_scarto or 0})
+    scarichi, avviso = [], ''
+    if versione_schema() >= VERSIONE_SCHEMA_TRIPLE_WATCH:
+        righe = (db.session.query(ClTwRiga, ClTwDocumento)
+                 .join(ClTwDocumento, ClTwDocumento.id == ClTwRiga.documento_id)
+                 .filter(ClTwDocumento.tipo == 'DDT', db.func.upper(db.func.trim(ClTwRiga.codice)) == a.codice.strip().upper(),
+                         db.or_(ClTwDocumento.cliente_id == a.cliente_id, ClTwDocumento.cliente_id.is_(None)))
+                 .order_by(ClTwDocumento.data_documento.desc().nullslast(), ClTwDocumento.id.desc()).limit(500).all())
+        for r, d in righe:
+            scarichi.append({'data': d.data_documento.isoformat() if d.data_documento else '',
+                             'ddt': d.numero, 'anno': d.anno, 'ordine': r.numero_ordine_rif or '',
+                             'quantita': float(r.quantita or 0), 'cliente': d.cliente_nome or ''})
+    else:
+        avviso = 'DDT di vendita disponibili dalla versione 8 delle tabelle (Triple Watch).'
+    return jsonify(ok=True, codice=a.codice, carichi=carichi, scarichi=scarichi, avviso=avviso,
+                   tot_carichi=sum(c['pezzi_buoni'] for c in carichi), tot_scarichi=round(sum(x['quantita'] for x in scarichi), 3))
+
+
+# Disegni del codice: tanti file (PDF, immagini...) in cl_allegato (dalla 0001), entita DISEGNO_ARTICOLO.
+# Si caricano dall'Anagrafica Articoli e Clienti (solo Angelo); nel LIVE si aprono e si stampano.
+ENTITA_DISEGNO = 'DISEGNO_ARTICOLO'
+MAX_DISEGNO = 20 * 1024 * 1024
+
+
+def _disegno_dict(x):
+    return {'id': x.id, 'nome_file': x.nome_file, 'mime': x.mime, 'dimensione': x.dimensione,
+            'caricato_il': x.creato_il.isoformat() if x.creato_il else ''}
+
+
+def _conta_disegni(articolo_ids):
+    ids = [str(i) for i in articolo_ids]
+    if not ids:
+        return {}
+    return {int(k): n for k, n in db.session.query(ClAllegato.entita_id, db.func.count(ClAllegato.id))
+            .filter(ClAllegato.entita == ENTITA_DISEGNO, ClAllegato.entita_id.in_(ids))
+            .group_by(ClAllegato.entita_id).all()}
+
+
+@cl_bp.get('/api/articoli/<int:aid>/disegni')
+def api_disegni_articolo(aid):
+    db.session.get(ClArticoloCliente, aid) or abort(404)
+    lista = (ClAllegato.query.filter_by(entita=ENTITA_DISEGNO, entita_id=str(aid))
+             .order_by(ClAllegato.nome_file).all())
+    return jsonify([_disegno_dict(x) for x in lista])
+
+
+@cl_bp.post('/api/articoli/<int:aid>/disegni')
+@solo_angelo
+def api_disegni_carica(aid):
+    a = db.session.get(ClArticoloCliente, aid) or abort(404)
+    files = [f for f in request.files.getlist('file') if f and f.filename]
+    if not files:
+        return jsonify(ok=False, error='Scegli uno o più file.'), 400
+    caricati, saltati = [], []
+    for f in files:
+        dati = f.read()
+        nome = os.path.basename(f.filename)[:255]
+        if not dati:
+            saltati.append(f'{nome}: file vuoto')
+            continue
+        if len(dati) > MAX_DISEGNO:
+            saltati.append(f'{nome}: più di 20 MB')
+            continue
+        impronta = hashlib.sha256(dati).hexdigest()
+        if ClAllegato.query.filter_by(entita=ENTITA_DISEGNO, entita_id=str(aid), sha256=impronta).first():
+            saltati.append(f'{nome}: già caricato')
+            continue
+        x = ClAllegato(entita=ENTITA_DISEGNO, entita_id=str(aid), nome_file=nome,
+                       mime=(f.mimetype or 'application/octet-stream')[:100], dimensione=len(dati),
+                       sha256=impronta, contenuto=dati)
+        db.session.add(x)
+        db.session.flush()
+        caricati.append(_disegno_dict(x))
+        _audit('DISEGNO_CARICATO', 'cl_articolo_cliente', aid, dopo={'codice': a.codice, 'file': nome})
+    db.session.commit()
+    return jsonify(ok=bool(caricati) or not saltati, caricati=caricati, saltati=saltati,
+                   error='; '.join(saltati) if saltati and not caricati else '')
+
+
+@cl_bp.get('/api/disegni/<int:did>')
+def api_disegno_apri(did):
+    x = ClAllegato.query.filter_by(id=did, entita=ENTITA_DISEGNO).first() or abort(404)
+    r = Response(x.contenuto, mimetype=x.mime or 'application/octet-stream')
+    nome = x.nome_file.replace('"', '')
+    scarica = request.args.get('scarica') == '1'
+    r.headers['Content-Disposition'] = (f"{'attachment' if scarica else 'inline'}; filename*=UTF-8''"
+                                        + quote(nome))
+    return r
+
+
+@cl_bp.delete('/api/disegni/<int:did>')
+@solo_angelo
+def api_disegno_elimina(did):
+    x = ClAllegato.query.filter_by(id=did, entita=ENTITA_DISEGNO).first() or abort(404)
+    _audit('DISEGNO_ELIMINATO', 'cl_articolo_cliente', x.entita_id, prima={'file': x.nome_file})
+    db.session.delete(x)
+    db.session.commit()
+    return jsonify(ok=True)
 
 
 @cl_bp.delete('/api/articoli/<int:aid>/foto')
@@ -2245,6 +2367,7 @@ def api_magazzino():
 
     lavorazioni = _lavorazioni(articolo_ids)
     stati_art = _stati_articolo(articolo_ids)
+    n_disegni = _conta_disegni(articolo_ids)
     # Vedi _prodotta_per_codici: una sola query invece di una per articolo.
     mappa_prodotta = _prodotta_per_codici(a.codice for a in articoli)
 
@@ -2259,5 +2382,5 @@ def api_magazzino():
                               'quantita_prodotta': prodotta, 'quantita_evasa': float(evase.get(a.id, 0) or 0),
                               'saldo_da_produrre': round(ordinata - prodotta, 3), 'ha_foto': a.id in con_foto,
                               'lavorazione': lavorazioni.get(a.id, 'SALDATURA'),
-                              'stato_articolo': stati_art.get(a.id)})
+                              'stato_articolo': stati_art.get(a.id), 'n_disegni': n_disegni.get(a.id, 0)})
     return jsonify(sorted(gruppi.values(), key=lambda g: g['cliente']))
