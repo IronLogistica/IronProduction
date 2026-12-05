@@ -563,6 +563,51 @@ if(document.getElementById('lista-ordini')){ caricaOrdini(); }
 
 function claDopoModifica(){ caricaRiepilogo(); }
 
+// STATO del codice anche dal Riepilogo ordini (Mauri, 05/12/2026), come in Anagrafica Articoli e Clienti:
+// NUOVO: fasi da vedere / Fasi da rivedere / SOSPESO. Solo Angelo (PIN); poi si porta su MasterWork.
+const STATI_ART = {'': '— normale', NUOVO: '🆕 NUOVO: fasi da vedere', REVISIONE: '🔁 Fasi da rivedere', SOSPESO: '⛔ SOSPESO: non produrre'};
+const COLORI_ART = {NUOVO: '#ffd400', REVISIONE: '#ff9f43', SOSPESO: '#ff4d4d'};
+async function richiediAngelo(){
+  const st = await chiama('/conto-lavoro/api/angelo');
+  if(st.attivo) return true;
+  if(!st.configurato){ showToast('❌ PIN di Angelo non impostato: aggiungere CL_PIN_ANGELO su Railway', true); return false; }
+  const pin = prompt('Solo Angelo può cambiare lo stato del codice.\nPIN di Angelo:');
+  if(!pin) return false;
+  const d = await chiama('/conto-lavoro/api/angelo/accesso', 'POST', {pin});
+  if(!d.ok){ showToast('❌ ' + (d.error || 'PIN errato'), true); return false; }
+  return true;
+}
+function selectStatoArticolo(r){
+  const att = r.stato_articolo ? r.stato_articolo.stato : '';
+  return `<select data-prima="${att}" onchange="salvaStatoArticolo(${r.articolo_id}, '${esc(r.codice).replace(/'/g, "\\'")}', this)"
+      style="font-weight:800;font-size:12px;max-width:190px;color:${att ? COLORI_ART[att] : 'inherit'}"
+      title="${r.stato_articolo ? esc(r.stato_articolo.nota + ' — ' + r.stato_articolo.segnalato_da + ' ' + r.stato_articolo.il) : 'Normale'}">
+    ${Object.entries(STATI_ART).map(([k, v]) => `<option value="${k}"${att === k ? ' selected' : ''}>${v}</option>`).join('')}</select>`;
+}
+async function salvaStatoArticolo(id, codice, sel){
+  const prima = sel.dataset.prima || '';
+  const stato = sel.value;
+  const annulla = () => { sel.value = prima; };
+  if(!(await richiediAngelo())){ annulla(); return; }
+  let nota = '';
+  if(stato === 'SOSPESO'){
+    nota = prompt(`Perché ${codice} è SOSPESO? (es. prezzi da rivedere col cliente)\nMarcello non lo deve produrre: sul cellulare l'avvio sarà bloccato.`, 'Prezzi da rivedere col cliente');
+    if(nota === null || !nota.trim()){ annulla(); return; }
+  } else if(stato){
+    nota = prompt(`Nota per ${codice} (facoltativa):`, '') || '';
+  }
+  sel.disabled = true;
+  try{
+    const d = await chiama(`/conto-lavoro/api/articoli/${id}/stato`, 'PUT', {stato, nota});
+    if(!d.ok){ annulla(); showToast('❌ ' + (d.error || 'Non salvato'), true); sel.disabled = false; return; }
+    const mw = await chiama('/api/masterwork/stato-articolo', 'POST', {codice, stato});
+    if(mw.ok) showToast(`✅ ${codice}: ${STATI_ART[stato]} — MasterWork aggiornato (${(mw.interni || []).join(', ')})`);
+    else showToast(`⚠️ ${codice} salvato qui, ma MasterWork non è stato aggiornato: ${mw.error || 'errore'}`, true);
+    caricaRiepilogo();     // lo stesso codice può stare su più righe/ordini
+  }catch(e){ annulla(); showToast('❌ Errore di rete: non salvato.', true); }
+  sel.disabled = false;
+}
+
 async function caricaRiepilogo(){
   const box = document.getElementById('riepilogo-box');
   let gruppi;
@@ -586,10 +631,11 @@ async function caricaRiepilogo(){
       </div>
       <div style="padding:10px 14px;overflow-x:auto">
         <table class="mon-table" style="width:100%">
-          <thead><tr><th>Ordine</th><th>Rif. cliente</th><th>Codice</th><th>Descrizione</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo</th><th>Avanz.</th><th>Anomalie</th></tr></thead>
+          <thead><tr><th>Ordine</th><th>Rif. cliente</th><th>Codice</th><th title="Deciso da Angelo: lo vedono gli operai sul cellulare">Stato</th><th>Descrizione</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo</th><th>Avanz.</th><th>Anomalie</th></tr></thead>
           <tbody>${righe.map(r => `<tr>
               <td>${esc(r.numero_ordine)}${r.sospeso ? '<div style="font-size:10px;color:#e67e22;font-weight:800">⏸ SOSPESO</div>' : ''}</td><td>${esc(r.rif_cliente) || '—'}</td>
-              <td>${claCodice(r.codice)}${r.revisione ? `<div style="font-size:10px;color:#e0a800;font-weight:800" title="${esc(r.revisione.nota)}">🔁 DA REVISIONARE</div>` : ''}</td><td>${esc(r.descrizione)}</td>
+              <td>${claCodice(r.codice)}${r.revisione ? `<div style="font-size:10px;color:#e0a800;font-weight:800" title="${esc(r.revisione.nota)}">🔁 DA REVISIONARE</div>` : ''}</td>
+              <td>${r.articolo_id ? selectStatoArticolo(r) : ''}</td><td>${esc(r.descrizione)}</td>
               <td>${r.quantita}</td><td>${r.quantita_prodotta}</td><td>${r.quantita_evasa}</td>
               <td style="font-weight:800;color:${r.saldo_da_produrre > 0 ? '#e0a800' : '#1a9e5c'}">${r.saldo_da_produrre}</td>
               <td>${r.pct}%</td>
