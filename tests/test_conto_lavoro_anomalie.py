@@ -250,5 +250,42 @@ class TestAnomalieContoLavoro(unittest.TestCase):
         self.assertNotIn('ip_postazione_live', r.headers.get('Set-Cookie', ''))
 
 
+    # Mauri, 05/12/2026: un'anomalia inserita per errore la elimina Angelo con il PIN.
+    def test_elimina_anomalia_angelo_con_pin(self):
+        with self.app.app_context():
+            aid = clm.ClArticoloCliente.query.first().id
+        an = self.c.post('/conto-lavoro/api/anomalie-angelo',
+                         json={'articolo_id': aid, 'tipo': 'TEMPO', 'descrizione': 'ciao'}).json['anomalia']
+        url = f"/conto-lavoro/api/anomalie-angelo/{an['id']}/elimina"
+        self.assertEqual(self.c.post(url, json={}).status_code, 403)
+        self.assertEqual(self.c.post(url, json={'pin': '9999'}).status_code, 403)
+        self.assertEqual(len(self.c.get('/conto-lavoro/api/anomalie-angelo').json), 1)
+        with mock.patch.dict(os.environ, {'CL_PIN_ANGELO': ''}):
+            self.assertTrue(self.c.post(url, json={'pin': '1234'}).json['ok'])     # predefinito
+        self.assertEqual(self.c.get('/conto-lavoro/api/anomalie-angelo?stato=tutte').json, [])
+        with self.app.app_context():
+            self.assertEqual(clm.ClAudit.query.filter_by(azione='ANOMALIA_ELIMINATA').count(), 1)
+
+    def test_pin_di_railway_vince(self):
+        with self.app.app_context():
+            aid = clm.ClArticoloCliente.query.first().id
+        an = self.c.post('/conto-lavoro/api/anomalie-angelo',
+                         json={'articolo_id': aid, 'tipo': 'PREZZO', 'descrizione': 'x'}).json['anomalia']
+        url = f"/conto-lavoro/api/anomalie-angelo/{an['id']}/elimina"
+        with mock.patch.dict(os.environ, {'CL_PIN_ANGELO': '4321'}):
+            self.assertEqual(self.c.post(url, json={'pin': '1234'}).status_code, 403)
+            self.assertTrue(self.c.post(url, json={'pin': '4321'}).json['ok'])
+
+    def test_elimina_anomalia_tempi_operaio(self):
+        url = '/conto-lavoro/api/anomalie-risolte/elimina'
+        corpo = {'mw_id': 1000007, 'operaio': 'ANGELO MIERLA', 'motivo': 'Nuove fasi', 'codice_interno': 'FC128'}
+        with mock.patch.dict(os.environ, {'CL_PIN_ANGELO': ''}):
+            self.assertEqual(self.c.post(url, json={**corpo, 'pin': '0000'}).status_code, 403)
+            self.assertTrue(self.c.post(url, json={**corpo, 'pin': '1234'}).json['ok'])
+            self.assertEqual(self.c.post(url, json={**corpo, 'pin': '1234'}).status_code, 409)
+        riga = self.c.get('/conto-lavoro/api/anomalie-risolte').json[0]
+        self.assertEqual((riga['mw_id'], riga['eliminata']), (1000007, True))
+
+
 if __name__ == '__main__':
     unittest.main()
