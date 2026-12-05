@@ -435,7 +435,7 @@ async function caricaMagazzino(){
         <span style="font-size:11px;color:var(--text-dim)"> — ${g.articoli.length} codice/i</span></div>
       <div style="padding:10px 14px;overflow-x:auto">
         <table class="mon-table" style="width:100%">
-          <thead><tr><th></th><th>Codice</th><th>Descrizione</th><th title="Deciso da Angelo: lo vedono gli operai sul cellulare">Stato</th><th>Lavorazione</th><th>U.M.</th><th>Giacenza</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo da produrre</th><th>Anomalie / storico</th></tr></thead>
+          <thead><tr><th></th><th>Codice</th><th>Descrizione</th><th title="Deciso da Angelo: lo vedono gli operai sul cellulare">Stato</th><th>Lavorazione</th><th>U.M.</th><th>Giacenza</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo da produrre</th><th title="Disegni del codice: si aprono e si stampano dal popup del LIVE">Disegni</th><th>Anomalie / storico</th></tr></thead>
           <tbody>${g.articoli.map(a => `<tr>
               <td>${a.ha_foto ? `<img src="/conto-lavoro/api/articoli/${a.articolo_id}/foto" style="width:28px;height:28px;object-fit:cover;border-radius:4px">` : '📦'}</td>
               <td>${claCodice(a.codice)}</td><td>${esc(a.descrizione)}</td>
@@ -450,11 +450,63 @@ async function caricaMagazzino(){
               <td style="font-weight:800">${a.giacenza}</td>
               <td>${a.quantita_ordinata}</td><td>${a.quantita_prodotta}</td><td>${a.quantita_evasa}</td>
               <td style="font-weight:800;color:${a.saldo_da_produrre > 0 ? '#e0a800' : '#1a9e5c'}">${a.saldo_da_produrre}</td>
+              <td><button class="btn btn-ghost" style="font-size:11px;padding:3px 8px;white-space:nowrap"
+                    onclick='apriDisegni(${a.articolo_id}, ${JSON.stringify(a.codice).replace(/'/g, "&#39;")})'>📐 ${a.n_disegni ? a.n_disegni : '+'}</button></td>
               <td style="white-space:nowrap">${claBadge(a.codice)} ${pulsanteStorico(a)}</td>
             </tr>`).join('')}</tbody>
         </table>
       </div>
     </div>`).join('');
+}
+
+// DISEGNI del codice (Mauri, 05/12/2026): si caricano qui (solo Angelo), nel LIVE si aprono e si stampano
+async function apriDisegni(aid, codice){
+  claFinestra(`<div class="cla-box" style="width:min(640px,96vw)">
+    <div class="cla-tit">📐 Disegni — ${esc(codice)}</div>
+    <div class="cla-sub">PDF, immagini o altri file (max 20 MB l'uno). Caricare o eliminare: solo Angelo (PIN).</div>
+    <div id="dis-lista" style="max-height:50vh;overflow:auto">Caricamento…</div>
+    <label class="cla-lab">Aggiungi disegni</label>
+    <input type="file" id="dis-file" multiple accept=".pdf,image/*,.dwg,.dxf,.step,.stp">
+    <div class="cla-err" id="cla-err"></div>
+    <div class="cla-azioni"><button class="cla-annulla" onclick="claChiudi(); caricaMagazzino()">Chiudi</button>
+      <button class="cla-ok" onclick="caricaDisegniArticolo(${aid}, '${esc(codice).replace(/'/g, "\\'")}')">⬆️ Carica</button></div></div>`);
+  listaDisegni(aid, codice);
+}
+async function listaDisegni(aid, codice){
+  const box = document.getElementById('dis-lista');
+  const d = await chiama(`/conto-lavoro/api/articoli/${aid}/disegni`);
+  if(!box) return;
+  if(!Array.isArray(d)){ box.textContent = '❌ ' + (d.error || 'Errore'); return; }
+  box.innerHTML = d.length ? d.map(x => `<div style="display:flex;gap:8px;align-items:center;background:#0f2237;border-radius:8px;padding:8px 10px;margin-bottom:6px">
+      <div style="flex:1;font-size:13px;word-break:break-word">${/pdf/i.test(x.mime) ? '📄' : (/image/i.test(x.mime) ? '🖼️' : '📎')} <b>${esc(x.nome_file)}</b>
+        <div style="font-size:10px;color:#9fb8d0">${Math.max(1, Math.round(x.dimensione / 1024))} KB · ${esc(claData(x.caricato_il))}</div></div>
+      <a href="/conto-lavoro/api/disegni/${x.id}" target="_blank" rel="noopener" style="color:#7fd3ff;font-weight:800;text-decoration:none">👁 Apri</a>
+      <button onclick="eliminaDisegno(${x.id}, ${aid}, '${esc(codice).replace(/'/g, "\\'")}')" style="background:transparent;border:1px solid #c0392b;color:#ff8a8a;border-radius:6px;padding:4px 8px;cursor:pointer">🗑</button>
+    </div>`).join('') : '<div style="color:#9fb8d0;font-size:13px">Nessun disegno caricato.</div>';
+}
+async function caricaDisegniArticolo(aid, codice){
+  const inp = document.getElementById('dis-file');
+  const err = document.getElementById('cla-err');
+  if(!inp.files.length){ err.textContent = 'Scegli uno o più file.'; return; }
+  if(!(await richiediAngelo())) return;
+  const fd = new FormData();
+  [...inp.files].forEach(f => fd.append('file', f));
+  err.textContent = 'Caricamento…';
+  let d;
+  try{ d = await (await fetch(`/conto-lavoro/api/articoli/${aid}/disegni`, {method:'POST', body: fd})).json(); }
+  catch(e){ err.textContent = '❌ Errore di rete'; return; }
+  if(!d.ok){ err.textContent = '❌ ' + (d.error || 'Non caricato'); return; }
+  err.textContent = d.saltati && d.saltati.length ? '⚠️ Saltati: ' + d.saltati.join('; ') : '';
+  inp.value = '';
+  showToast(`✅ ${d.caricati.length} disegn${d.caricati.length === 1 ? 'o caricato' : 'i caricati'} su ${codice}`);
+  listaDisegni(aid, codice);
+}
+async function eliminaDisegno(did, aid, codice){
+  if(!confirm('Eliminare questo disegno?')) return;
+  if(!(await richiediAngelo())) return;
+  const d = await chiama(`/conto-lavoro/api/disegni/${did}`, 'DELETE');
+  if(!d.ok){ showToast('❌ ' + (d.error || 'Non eliminato'), true); return; }
+  listaDisegni(aid, codice);
 }
 
 if(document.getElementById('lista-clienti')){ statoAngelo(); caricaClienti(); caricaMagazzino(); }

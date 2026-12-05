@@ -287,5 +287,49 @@ class TestAnomalieContoLavoro(unittest.TestCase):
         self.assertEqual((riga['mw_id'], riga['eliminata']), (1000007, True))
 
 
+    # Mauri, 05/12/2026: popup LIVE — movimenti (carichi di produzione con operatore, scarichi DDT) e disegni.
+    def test_movimenti_articolo(self):
+        from datetime import datetime as dt, date
+        from models import OrdineProduzione, EventoConsuntivoPP
+        with self.app.app_context():
+            aid = clm.ClArticoloCliente.query.first().id
+            db.session.add(OrdineProduzione(codice='OP-1', codice_articolo='AS_001693', qta_pianificata=3))
+            db.session.add(EventoConsuntivoPP(event_id='e1', op_code='OP-1', fase='SALDATURA', operatore='BOYKO VASYL',
+                                              timestamp_evento=dt(2026, 12, 3, 10, 0), pezzi_buoni=2))
+            db.session.add(EventoConsuntivoPP(event_id='e2', op_code='OP-1', fase='SALDATURA',
+                                              timestamp_evento=dt(2026, 12, 3, 11, 0), pezzi_buoni=0))
+            doc = clm.ClTwDocumento(tipo='DDT', numero='512', anno=2026, data_documento=date(2026, 12, 4),
+                                    cliente_id=clm.ClCliente.query.first().id)
+            doc.righe.append(clm.ClTwRiga(codice='AS_001693', numero_ordine_rif='293/IS', quantita=1))
+            doc.righe.append(clm.ClTwRiga(codice='ALTRO', quantita=9))
+            db.session.add(doc)
+            db.session.commit()
+        d = self.c.get(f'/conto-lavoro/api/articoli/{aid}/movimenti').json
+        self.assertEqual([(c['operatore'], c['pezzi_buoni']) for c in d['carichi']], [('BOYKO VASYL', 2)])
+        self.assertEqual([(x['ddt'], x['ordine'], x['quantita']) for x in d['scarichi']], [('512', '293/IS', 1.0)])
+        self.assertEqual((d['tot_carichi'], d['tot_scarichi']), (2, 1.0))
+
+    def test_disegni_articolo(self):
+        import io as _io
+        with self.app.app_context():
+            aid = clm.ClArticoloCliente.query.first().id
+        url = f'/conto-lavoro/api/articoli/{aid}/disegni'
+        file = lambda: {'file': (_io.BytesIO(b'%PDF-1.4 disegno'), 'tavola 1.pdf', 'application/pdf')}
+        self.assertEqual(self.c.post(url, data=file(), content_type='multipart/form-data').status_code, 403)
+        self.app.config['CL_PIN_ANGELO'] = '2468'
+        self.c.post('/conto-lavoro/api/angelo/accesso', json={'pin': '2468'})
+        r = self.c.post(url, data=file(), content_type='multipart/form-data').json
+        self.assertEqual(len(r['caricati']), 1)
+        self.assertFalse(self.c.post(url, data=file(), content_type='multipart/form-data').json['ok'])   # gia' caricato
+        lista = self.c.get(url).json
+        self.assertEqual([x['nome_file'] for x in lista], ['tavola 1.pdf'])
+        f = self.c.get(f"/conto-lavoro/api/disegni/{lista[0]['id']}")
+        self.assertEqual((f.data, f.mimetype), (b'%PDF-1.4 disegno', 'application/pdf'))
+        self.assertIn('inline', f.headers['Content-Disposition'])
+        self.assertEqual(self.c.get('/conto-lavoro/api/magazzino').json[0]['articoli'][0]['n_disegni'], 1)
+        self.assertTrue(self.c.delete(f"/conto-lavoro/api/disegni/{lista[0]['id']}").json['ok'])
+        self.assertEqual(self.c.get(url).json, [])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -116,6 +116,30 @@
   a.popup-stampa{display:block;text-align:center;text-decoration:none;background:#1f8f55;margin-bottom:8px}
   .popup-stampa + .popup-chiudi{margin-top:0}
   .btn-stampa-elenco{margin-left:14px;vertical-align:middle;background:#1f8f55;color:#fff;border:0;border-radius:8px;padding:6px 14px;font-weight:800;font-size:13px;cursor:pointer}
+  .popup-disegni{width:230px;display:flex;flex-direction:column;gap:6px}
+  .disegni-lista{display:flex;flex-direction:column;gap:6px;max-height:80vh;overflow:auto}
+  .disegno{background:#0f2237;border-radius:8px;padding:8px 10px}
+  .disegno-nome{font-size:12px;font-weight:700;color:#eaf4ff;word-break:break-word}
+  .disegno-nome small{display:block;font-size:10px;color:#9fb8d0;font-weight:400}
+  .disegno-azioni{display:flex;gap:6px;margin-top:6px}
+  .disegno-azioni a,.disegno-azioni button{flex:1;text-align:center;text-decoration:none;background:#1e6fa5;color:#fff;border:0;border-radius:6px;
+    padding:6px;font-size:12px;font-weight:800;cursor:pointer}
+  .disegno-azioni button{background:#1f8f55}
+  .popup-movimenti{background:#6c3fc5;margin-bottom:8px}
+  .popup-movimenti + .popup-stampa{margin-top:0}
+  #popup-movimenti{position:fixed;inset:0;background:rgba(2,8,18,.9);display:flex;align-items:center;justify-content:center;z-index:60;padding:20px}
+  .movimenti-box{background:#0a1623;border:2px solid #6c3fc5;border-radius:12px;padding:20px;width:min(1200px,96vw);max-height:92vh;
+    overflow:auto;display:flex;flex-direction:column}
+  .mov-colonne{display:flex;gap:16px;flex-wrap:wrap}
+  .mov-col{flex:1;min-width:340px}
+  .mov-titolo{font-weight:900;font-size:14px;padding:8px 10px;border-radius:8px 8px 0 0;display:flex;justify-content:space-between}
+  .mov-titolo span{font-weight:800}
+  .mov-titolo.carico{background:#0f3d26;color:#5be39a}.mov-titolo.scarico{background:#3d1010;color:#ff9a9a}
+  .mov-tab{width:100%;border-collapse:collapse;font-size:12px}
+  .mov-tab th{text-align:left;font-size:10px;text-transform:uppercase;color:#4d9fd6;padding:6px;border-bottom:1px solid #1e3a55}
+  .mov-tab td{padding:6px;border-bottom:1px solid #132a42;color:#eaf4ff;vertical-align:top}
+  .mov-tab td.n{text-align:right;font-weight:900;font-size:14px;white-space:nowrap}
+  .mov-tab td.verde{color:#5be39a}.mov-tab td.rosso{color:#ff8a8a}
   .ord-rif{display:flex;flex-direction:column;gap:6px;max-height:190px;overflow:auto}
   .ord-rif-riga{background:#0f2237;border-radius:8px;padding:7px 10px;font-size:12px}
   .ord-rif-riga b{font-size:14px;color:#fff}
@@ -252,11 +276,86 @@ function apriPopup(i){
       <div class="ord-rif">${r.parti.map(({o, r: x}) => `<div class="ord-rif-riga">
         <b>${esc(o.numero_ordine)}</b>${o.rif_cliente ? ' · ' + esc(o.rif_cliente) : ''}${o.sospeso ? ' <span class="tag tag-sospeso">⏸ SOSPESO</span>' : ''}
         <div class="num">ordinata ${x.quantita} · prodotta ${x.prodotta_vista} · evasa ${x.quantita_evasa} · <b style="color:${x.saldo_vista > 0 ? '#e0a800' : '#1a9e5c'}">saldo ${x.saldo_vista}</b></div></div>`).join('')}</div>
+      <button class="popup-chiudi popup-movimenti" onclick="apriMovimenti(${i})">📦 Movimenti di magazzino</button>
       <a class="popup-chiudi popup-stampa" href="/conto-lavoro/etichetta/${r.riga_id}?righe=${r.parti.map(p => p.r.riga_id).join(',')}${interno ? '&interno=' + encodeURIComponent(interno) : ''}" target="_blank" rel="noopener">🖨️ Stampa etichetta</a>
       <button class="popup-chiudi" onclick="chiudiPopup()">✕ Chiudi</button>
     </div>`;
+  document.getElementById('popup-box').insertAdjacentHTML('beforeend', `
+    <div class="popup-disegni"><div class="popup-tempi-titolo">📐 Disegni</div>
+      <div id="popup-disegni-lista" class="popup-rif">Caricamento…</div></div>`);
   document.getElementById('popup').classList.add('aperto');
   caricaTempi(r);
+  caricaDisegni(r);
+}
+// DISEGNI del codice (Mauri, 05/12/2026): caricati dall'Anagrafica Articoli e Clienti, qui si aprono e si stampano
+const fmtKb = b => b >= 1048576 ? (Math.round(b / 104857.6) / 10).toLocaleString('it-IT') + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB';
+async function caricaDisegni(r){
+  const box = document.getElementById('popup-disegni-lista');
+  let d;
+  try{ d = await (await fetch(`/conto-lavoro/api/articoli/${r.articolo_id}/disegni`)).json(); }catch(e){ d = null; }
+  if(box !== document.getElementById('popup-disegni-lista')) return;
+  if(!Array.isArray(d)){ box.textContent = '⚠️ Disegni non disponibili'; return; }
+  if(!d.length){ box.innerHTML = 'Nessun disegno.<br><small>Si caricano da Anagrafica Articoli e Clienti.</small>'; return; }
+  box.className = 'disegni-lista';
+  box.innerHTML = d.map(x => `<div class="disegno">
+      <div class="disegno-nome" title="${esc(x.nome_file)}">${/pdf/i.test(x.mime) ? '📄' : (/image/i.test(x.mime) ? '🖼️' : '📎')} ${esc(x.nome_file)}
+        <small>${fmtKb(x.dimensione)}</small></div>
+      <div class="disegno-azioni">
+        <a href="/conto-lavoro/api/disegni/${x.id}" target="_blank" rel="noopener">👁 Apri</a>
+        <button onclick="stampaDisegno(${x.id}, '${esc(x.mime)}')">🖨️ Stampa</button></div></div>`).join('');
+}
+function stampaDisegno(id, mime){
+  const url = `/conto-lavoro/api/disegni/${id}`;
+  if(/image/i.test(mime)){
+    const w = window.open('', '_blank');
+    if(!w){ alert('Il browser ha bloccato la finestra di stampa: consentila per questo sito.'); return; }
+    w.document.write(`<!DOCTYPE html><html><head><title>Disegno</title><style>@page{margin:8mm}body{margin:0;text-align:center}
+      img{max-width:100%;max-height:100vh}</style></head><body><img src="${url}" onload="setTimeout(()=>{window.focus();window.print()},200)"></body></html>`);
+    w.document.close();
+    return;
+  }
+  // PDF e altri file: si stampano dal visualizzatore del browser (iframe nascosto; se non riesce si apre la scheda)
+  const f = document.createElement('iframe');
+  f.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
+  f.src = url;
+  f.onload = () => { try{ f.contentWindow.focus(); f.contentWindow.print(); }catch(e){ window.open(url, '_blank'); }
+                     setTimeout(() => f.remove(), 60000); };
+  document.body.appendChild(f);
+}
+// MOVIMENTI di magazzino del codice (Mauri, 05/12/2026): carichi di produzione con l'operatore, scarichi con i DDT
+async function apriMovimenti(i){
+  const r = righeLive[i];
+  if(!r) return;
+  const o = document.createElement('div');
+  o.id = 'popup-movimenti';
+  o.onclick = e => { if(e.target === o) o.remove(); };
+  o.innerHTML = `<div class="movimenti-box"><div class="popup-codice">📦 Movimenti — ${esc(r.codice)}</div>
+    <div class="popup-descr">${esc(r.descrizione)} · 👥 ${esc(r.g.cliente)}</div>
+    <div id="movimenti-corpo" class="popup-rif" style="margin-top:10px">Caricamento…</div>
+    <button class="popup-chiudi" style="margin-top:12px" onclick="document.getElementById('popup-movimenti').remove()">✕ Chiudi</button></div>`;
+  document.body.appendChild(o);
+  let d;
+  try{ d = await (await fetch(`/conto-lavoro/api/articoli/${r.articolo_id}/movimenti`)).json(); }catch(e){ d = null; }
+  const corpo = document.getElementById('movimenti-corpo');
+  if(!corpo) return;
+  if(!d || !d.ok){ corpo.textContent = '⚠️ ' + ((d && d.error) || 'Errore di rete'); return; }
+  const data = iso => iso ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) || iso.length <= 10 ? iso : iso + 'Z')
+    .toLocaleString('it-IT', iso.length <= 10 ? {timeZone:'Europe/Rome', dateStyle:'short'} : {timeZone:'Europe/Rome', dateStyle:'short', timeStyle:'short'}) : '—';
+  corpo.className = '';
+  corpo.innerHTML = `
+    <div class="mov-colonne">
+      <div class="mov-col"><div class="mov-titolo carico">⬆️ CARICHI di produzione <span>${d.tot_carichi} pz buoni</span></div>
+        ${d.carichi.length ? `<table class="mov-tab"><thead><tr><th>Data</th><th>Operatore</th><th>Fase</th><th>OP</th><th>Buoni</th><th>Scarti</th></tr></thead><tbody>
+          ${d.carichi.map(c => `<tr><td>${esc(data(c.data))}</td><td><b>${esc(c.operatore) || '—'}</b></td>
+            <td>${esc(c.fase)}${c.componente ? `<div class="descr">${esc(c.componente)}</div>` : ''}</td><td>${esc(c.op)}</td>
+            <td class="n verde">+${c.pezzi_buoni}</td><td class="n">${c.pezzi_scarto || ''}</td></tr>`).join('')}</tbody></table>`
+          : '<div class="popup-rif">Nessuna dichiarazione di produzione registrata sugli OP di questo codice.</div>'}</div>
+      <div class="mov-col"><div class="mov-titolo scarico">⬇️ SCARICHI — DDT al cliente <span>${d.tot_scarichi} pz</span></div>
+        ${d.scarichi.length ? `<table class="mov-tab"><thead><tr><th>Data</th><th>DDT</th><th>Ordine</th><th>Q.tà</th></tr></thead><tbody>
+          ${d.scarichi.map(x => `<tr><td>${esc(data(x.data))}</td><td><b>${esc(x.ddt)}${x.anno ? '/' + x.anno : ''}</b></td>
+            <td>${esc(x.ordine) || '—'}</td><td class="n rosso">−${x.quantita}</td></tr>`).join('')}</tbody></table>`
+          : `<div class="popup-rif">${esc(d.avviso || 'Nessun DDT di vendita caricato con questo codice.')}</div>`}</div>
+    </div>`;
 }
 // Tempi standard fase per fase da MasterWork (anagrafica articoli, minuti/pezzo) — Mauri, 28/11/2026
 const fmtMin = m => (Math.round(m * 100) / 100).toLocaleString('it-IT');
@@ -319,7 +418,8 @@ function stampaElenco(){
   w.document.close();
   setTimeout(() => { try{ w.focus(); w.print(); }catch(e){} }, 400);
 }
-function chiudiPopup(){ document.getElementById('popup').classList.remove('aperto'); }
+function chiudiPopup(){ const m = document.getElementById('popup-movimenti'); if(m) m.remove();
+                       document.getElementById('popup').classList.remove('aperto'); }
 document.addEventListener('keydown', e => { if(e.key === 'Escape') chiudiPopup(); });
 
 {% include "conto_lavoro/_anomalie_comuni.js" %}
