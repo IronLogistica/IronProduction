@@ -220,6 +220,7 @@ function totaleUomo(righe){
 // contati dalla data dell'ordine attivo piu' vecchio di quel codice. Se MasterWork non risponde o il codice non ha
 // un codice interno, resta la Prodotta degli OP di IronProduction.
 let prodottoMW = {};
+let dalProdotta = {};   // codice -> data da cui MasterWork conta la Prodotta (ordine attivo piu' vecchio)
 async function caricaProdottoMW(gruppi){
   const dal = {};
   gruppi.forEach(g => g.ordini.forEach(o => o.righe.forEach(r => {
@@ -227,6 +228,7 @@ async function caricaProdottoMW(gruppi){
     if(!(r.codice in dal)) dal[r.codice] = d;
     else if(d && (!dal[r.codice] || d < dal[r.codice])) dal[r.codice] = d;
   })));
+  dalProdotta = dal;
   if(!Object.keys(dal).length){ prodottoMW = {}; return; }
   try{
     const r = await fetch('/api/masterwork/prodotto-ultima-fase', {method:'POST', headers:{'Content-Type':'application/json'},
@@ -334,22 +336,48 @@ async function apriMovimenti(i){
     <div id="movimenti-corpo" class="popup-rif" style="margin-top:10px">Caricamento…</div>
     <button class="popup-chiudi" style="margin-top:12px" onclick="document.getElementById('popup-movimenti').remove()">✕ Chiudi</button></div>`;
   document.body.appendChild(o);
-  let d;
-  try{ d = await (await fetch(`/conto-lavoro/api/articoli/${r.articolo_id}/movimenti`)).json(); }catch(e){ d = null; }
+  // CARICHI: dichiarazioni dell'ULTIMA fase in MasterWork (le stesse della colonna Prodotta); se MasterWork non
+  // risponde si ripiega sulle dichiarazioni salvate in IronProduction sugli OP del codice. SCARICHI: DDT al cliente.
+  const [d, mw] = await Promise.all([
+    fetch(`/conto-lavoro/api/articoli/${r.articolo_id}/movimenti`).then(x => x.json()).catch(() => null),
+    fetch('/api/masterwork/dichiarazioni-ultima-fase', {method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({codice: r.codice})}).then(x => x.json()).catch(() => null)]);
   const corpo = document.getElementById('movimenti-corpo');
   if(!corpo) return;
   if(!d || !d.ok){ corpo.textContent = '⚠️ ' + ((d && d.error) || 'Errore di rete'); return; }
-  const data = iso => iso ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) || iso.length <= 10 ? iso : iso + 'Z')
-    .toLocaleString('it-IT', iso.length <= 10 ? {timeZone:'Europe/Rome', dateStyle:'short'} : {timeZone:'Europe/Rome', dateStyle:'short', timeStyle:'short'}) : '—';
+  const data = iso => {
+    if(!iso) return '—';
+    if(/^\d{4}-\d{2}-\d{2}$/.test(iso)){ const [y, m, g] = iso.split('-'); return `${g}/${m}/${y.slice(2)}`; }
+    const t = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso.replace(' ', 'T'));
+    return isNaN(t) ? iso : t.toLocaleString('it-IT', {timeZone:'Europe/Rome', dateStyle:'short', timeStyle:'short'});
+  };
+  const daMW = mw && mw.ok && mw.dichiarazioni && mw.dichiarazioni.length;
+  const dal = dalProdotta[r.codice];
+  let colCarichi;
+  if(daMW){
+    const tot = mw.dichiarazioni.reduce((t, c) => t + c.pezzi, 0);
+    const nellaProdotta = dal ? mw.dichiarazioni.filter(c => (c.data || '') >= dal).reduce((t, c) => t + c.pezzi, 0) : tot;
+    colCarichi = `<div class="mov-titolo carico">⬆️ CARICHI di produzione — ultima fase <span>${tot} pz</span></div>
+      <div class="popup-rif" style="margin:4px 0 6px">Da MasterWork · ${esc(mw.codice_interno)} · fase ${esc(mw.dichiarazioni[0].fase)}${dal
+        ? ` · <b style="color:#5be39a">${nellaProdotta} pz</b> dal ${esc(data(dal))} (contati nella Prodotta del LIVE)` : ''}</div>
+      <table class="mov-tab"><thead><tr><th>Data</th><th>Operatore</th><th>Cod. interno</th><th>Pezzi</th></tr></thead><tbody>
+      ${mw.dichiarazioni.map(c => `<tr style="${dal && (c.data || '') < dal ? 'opacity:.5' : ''}"><td>${esc(data(c.data))}${c.ora_inizio && c.ora_inizio.length > 10 ? `<div class="descr">${esc(c.ora_inizio.slice(11, 16))}</div>` : ''}</td>
+        <td><b>${esc(c.operaio) || '—'}</b></td><td>${esc(c.interno)}</td>
+        <td class="n ${c.pezzi < 0 ? 'rosso' : 'verde'}">${c.pezzi > 0 ? '+' : ''}${c.pezzi}</td></tr>`).join('')}</tbody></table>`;
+  } else {
+    const perche = mw && mw.ok ? (mw.codice_interno ? 'MasterWork: nessuna dichiarazione nell\'ultima fase.' : 'Codice senza codice interno MasterWork.')
+                               : 'MasterWork: ' + ((mw && mw.error) || 'non risponde');
+    colCarichi = `<div class="mov-titolo carico">⬆️ CARICHI di produzione <span>${d.tot_carichi} pz buoni</span></div>
+      <div class="popup-rif" style="margin:4px 0 6px">⚠️ ${esc(perche)}${d.carichi.length ? ' — sotto le dichiarazioni salvate in IronProduction.' : ''}</div>
+      ${d.carichi.length ? `<table class="mov-tab"><thead><tr><th>Data</th><th>Operatore</th><th>Fase</th><th>OP</th><th>Buoni</th><th>Scarti</th></tr></thead><tbody>
+        ${d.carichi.map(c => `<tr><td>${esc(data(c.data))}</td><td><b>${esc(c.operatore) || '—'}</b></td>
+          <td>${esc(c.fase)}${c.componente ? `<div class="descr">${esc(c.componente)}</div>` : ''}</td><td>${esc(c.op)}</td>
+          <td class="n verde">+${c.pezzi_buoni}</td><td class="n">${c.pezzi_scarto || ''}</td></tr>`).join('')}</tbody></table>` : ''}`;
+  }
   corpo.className = '';
   corpo.innerHTML = `
     <div class="mov-colonne">
-      <div class="mov-col"><div class="mov-titolo carico">⬆️ CARICHI di produzione <span>${d.tot_carichi} pz buoni</span></div>
-        ${d.carichi.length ? `<table class="mov-tab"><thead><tr><th>Data</th><th>Operatore</th><th>Fase</th><th>OP</th><th>Buoni</th><th>Scarti</th></tr></thead><tbody>
-          ${d.carichi.map(c => `<tr><td>${esc(data(c.data))}</td><td><b>${esc(c.operatore) || '—'}</b></td>
-            <td>${esc(c.fase)}${c.componente ? `<div class="descr">${esc(c.componente)}</div>` : ''}</td><td>${esc(c.op)}</td>
-            <td class="n verde">+${c.pezzi_buoni}</td><td class="n">${c.pezzi_scarto || ''}</td></tr>`).join('')}</tbody></table>`
-          : '<div class="popup-rif">Nessuna dichiarazione di produzione registrata sugli OP di questo codice.</div>'}</div>
+      <div class="mov-col">${colCarichi}</div>
       <div class="mov-col"><div class="mov-titolo scarico">⬇️ SCARICHI — DDT al cliente <span>${d.tot_scarichi} pz</span></div>
         ${d.scarichi.length ? `<table class="mov-tab"><thead><tr><th>Data</th><th>DDT</th><th>Ordine</th><th>Q.tà</th></tr></thead><tbody>
           ${d.scarichi.map(x => `<tr><td>${esc(data(x.data))}</td><td><b>${esc(x.ddt)}${x.anno ? '/' + x.anno : ''}</b></td>

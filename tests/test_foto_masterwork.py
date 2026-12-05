@@ -67,5 +67,22 @@ class TestFotoMasterWork(unittest.TestCase):
         self.assertEqual(r.json, {'ok': True, 'minuti': {'AS_001693': 15.5, 'NIENTE': None}})
 
 
+    def test_dichiarazioni_ultima_fase(self):
+        """Carichi del popup Movimenti del LIVE: le dichiarazioni dell'ultima fase da MasterWork (05/12/2026)."""
+        def finto_post(url, json=None, timeout=None):
+            m = mock.Mock(ok=True)
+            m.json.return_value = {'FZ240': {'ultima_fase': 'C', 'descrizione_fase': 'SALDATURA', 'dichiarazioni': [
+                {'id': 1, 'data': '2026-12-01', 'operaio': 'BOYKO VASYL', 'pezzi': 4},
+                {'id': 2, 'data': '2026-12-03', 'operaio': 'IGOR', 'pezzi': 6}]}}
+            self.assertEqual(json, {'codici': ['FZ240']})
+            return m
+        with mock.patch.object(pp.requests, 'get', side_effect=self._risposta), \
+             mock.patch.object(pp.requests, 'post', side_effect=finto_post):
+            r = self.app.test_client().post('/api/masterwork/dichiarazioni-ultima-fase', json={'codice': 'AS_001693'})
+        self.assertTrue(r.json['ok'])
+        self.assertEqual([(d['data'], d['operaio'], d['pezzi'], d['fase']) for d in r.json['dichiarazioni']],
+                         [('2026-12-03', 'IGOR', 6, 'SALDATURA'), ('2026-12-01', 'BOYKO VASYL', 4, 'SALDATURA')])
+
+
 if __name__ == '__main__':
     unittest.main()

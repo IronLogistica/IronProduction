@@ -1475,6 +1475,38 @@ def api_masterwork_prodotto_ultima_fase():
     return jsonify(ok=True, prodotto=prodotto)
 
 
+@pp_bp.route('/api/masterwork/dichiarazioni-ultima-fase', methods=['POST'])
+def api_masterwork_dichiarazioni_ultima_fase():
+    """CARICHI di produzione del popup Movimenti del LIVE Conto Lavoro (Mauri, 05/12/2026): le dichiarazioni
+    dell'ULTIMA fase in MasterWork (le stesse che fanno la colonna Prodotta), con operaio, data e pezzi.
+    Corpo: {"codice": "<codice cliente>"}. Risposta: {"ok", "codice_interno", "dichiarazioni": [{interno, fase,
+    data, operaio, pezzi, durata_minuti}]}."""
+    codice = str((request.get_json(silent=True) or {}).get('codice') or '').strip()
+    url_mw = current_app.config.get('MASTERWORK_URL', '').rstrip('/')
+    if not url_mw:
+        return jsonify(ok=False, error='MASTERWORK_URL non impostato', dichiarazioni=[])
+    interni = [x.strip().upper() for x in (_info_masterwork(codice)['codice_interno'] or '').split(',') if x.strip()]
+    if not interni:
+        return jsonify(ok=True, codice_interno='', dichiarazioni=[])
+    try:
+        r = requests.post(f'{url_mw}/api/analytics/dichiarazioni_ultima_fase', json={'codici': interni}, timeout=8)
+        dati = r.json() if r.ok else None
+    except (requests.exceptions.RequestException, ValueError):
+        dati = None
+    if not isinstance(dati, dict):
+        return jsonify(ok=False, error='MasterWork non risponde (o non ha ancora l\'elenco dichiarazioni)', dichiarazioni=[])
+    lista = []
+    for x in interni:
+        blocco = dati.get(x) or {}
+        fase = blocco.get('descrizione_fase') or blocco.get('ultima_fase') or ''
+        for d in blocco.get('dichiarazioni') or []:
+            lista.append({'interno': x, 'fase': fase, 'data': d.get('data') or '', 'ora_inizio': d.get('ora_inizio') or '',
+                          'operaio': d.get('operaio') or '', 'pezzi': int(d.get('pezzi') or 0),
+                          'durata_minuti': int(d.get('durata_minuti') or 0)})
+    lista.sort(key=lambda d: (d['data'], d['ora_inizio']), reverse=True)
+    return jsonify(ok=True, codice_interno=', '.join(interni), dichiarazioni=lista)
+
+
 @pp_bp.route('/api/masterwork/stato-articolo', methods=['POST'])
 def api_masterwork_stato_articolo():
     """Porta su MasterWork lo stato deciso da Angelo per un codice del Conto lavoro (Mauri, 02/12/2026):
