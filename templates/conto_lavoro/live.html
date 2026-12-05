@@ -11,6 +11,10 @@
   h1{font-size:18px;margin:0 0 4px}
   .sottotitolo{font-size:12px;color:var(--text-dim);margin-bottom:16px}
   .gruppo-cliente{margin-bottom:24px}
+  .uomo-totale{margin-left:14px;font-size:13px;font-weight:600;color:#7fd3ff;background:#0a1a2c;border:1px solid #1e6fa5;
+    border-radius:8px;padding:3px 10px}
+  .uomo-totale b{color:#fff;font-size:15px} .uomo-totale small{color:#9fb8d0;font-weight:400;margin-left:4px}
+  .uomo-totale .manca,.uomo-totale.manca{color:#e0a800}
   .intestazione-cliente{display:flex;align-items:center;gap:10px;background:#0f2237;border-radius:8px 8px 0 0;
     padding:10px 14px;font-weight:800;font-size:14px;border-bottom:2px solid var(--accent)}
   .colonne-cliente{display:flex;gap:12px;align-items:flex-start}
@@ -157,6 +161,36 @@ async function caricaCodiciInterni(codici){
                                                              body: JSON.stringify({codici: mancanti})});
     Object.assign(codiciInterni, await r.json());
   }catch(e){}
+}
+// TEMPI per pezzo (somma di tutte le fasi, MasterWork) per il totale ore/gg uomo del cliente — Mauri, 05/12/2026
+let minutiPezzo = {};
+async function caricaMinutiPezzo(codici){
+  if(giri % 30 === 1) minutiPezzo = {};          // ogni 10 minuti si rileggono (i tempi possono cambiare)
+  const mancanti = codici.filter(c => !(c in minutiPezzo));
+  if(!mancanti.length) return;
+  try{
+    const r = await fetch('/api/masterwork/tempi-standard', {method:'POST', headers:{'Content-Type':'application/json'},
+                                                             body: JSON.stringify({codici: mancanti})});
+    const d = await r.json();
+    if(d && d.ok) Object.assign(minutiPezzo, d.minuti || {});
+  }catch(e){}
+}
+// Ore e giorni uomo del cliente: tempo per pezzo × pezzi, giornata di 8 ore (MIN_GIORNO)
+function totaleUomo(righe){
+  let saldo = 0, ordinato = 0, senza = 0;
+  righe.forEach(m => {
+    const min = minutiPezzo[m.codice];
+    if(!min){ if(m.saldo_da_produrre > 0) senza++; return; }
+    if(!m.tutti_sospesi) saldo += min * Math.max(m.saldo_da_produrre, 0);
+    ordinato += min * m.quantita;
+  });
+  const ore = m => (Math.round(m / 60 * 10) / 10).toLocaleString('it-IT');
+  const gg = m => (Math.round(m / MIN_GIORNO * 10) / 10).toLocaleString('it-IT');
+  if(!saldo && !ordinato) return senza ? `<span class="uomo-totale manca">⏱ tempi non presenti in MasterWork</span>` : '';
+  return `<span class="uomo-totale" title="Somma dei tempi standard di tutte le fasi (MasterWork) × pezzi; giornata di 8 ore. Ordini sospesi esclusi dal da produrre.">
+      ⏱ Da produrre: <b>${ore(saldo)} h uomo</b> · <b>${gg(saldo)} gg uomo</b>
+      <small>· tutto l'ordinato ${ore(ordinato)} h / ${gg(ordinato)} gg</small>
+      ${senza ? `<small class="manca">· ${senza} codic${senza === 1 ? 'e' : 'i'} senza tempi</small>` : ''}</span>`;
 }
 // PRODOTTA da MasterWork (Mauri, 02/12/2026): pezzi dichiarati dagli operai nell'ULTIMA fase dell'articolo,
 // contati dalla data dell'ordine attivo piu' vecchio di quel codice. Se MasterWork non risponde o il codice non ha
@@ -315,7 +349,7 @@ async function carica(){
   {
     const codici = [...new Set(gruppi.flatMap(g => g.ordini.flatMap(o => o.righe.map(r => r.codice))))];
     await caricaCodiciInterni(codici);
-    await Promise.all([caricaAnomalie(codici), caricaProdottoMW(gruppi)]);
+    await Promise.all([caricaAnomalie(codici), caricaProdottoMW(gruppi), caricaMinutiPezzo(codici)]);
   }
   if(!Array.isArray(gruppi) || !gruppi.length){
     box.innerHTML = '<div class="vuoto">Nessun ordine confermato al momento.</div>';
@@ -435,7 +469,7 @@ async function carica(){
       const colonne = righeFlat.length > 6 ? [righeFlat.slice(0, meta), righeFlat.slice(meta)] : [righeFlat];
       return `
       <div class="gruppo-cliente">
-        <div class="intestazione-cliente">👥 ${esc(g.cliente)}</div>
+        <div class="intestazione-cliente">👥 ${esc(g.cliente)} ${totaleUomo(righeFlat)}</div>
         <div class="colonne-cliente">${colonne.map(tabella).join('')}</div>
       </div>`;
     }).join('');

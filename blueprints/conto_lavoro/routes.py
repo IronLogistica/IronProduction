@@ -277,7 +277,7 @@ _TOTEM_GET = ('/conto-lavoro/live', '/conto-lavoro/api/live', '/conto-lavoro/api
               '/conto-lavoro/api/anomalie-angelo', '/conto-lavoro/etichetta/', '/api/masterwork/foto/', '/api/masterwork/tempi-standard/',
               '/favicon.ico', '/static/')
 _TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie', '/api/masterwork/anomalie-tempi',
-               '/api/masterwork/prodotto-ultima-fase')
+               '/api/masterwork/prodotto-ultima-fase', '/api/masterwork/tempi-standard')
 
 
 def _consentito_alla_postazione(metodo, percorso):

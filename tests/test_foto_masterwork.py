@@ -61,6 +61,10 @@ class TestFotoMasterWork(unittest.TestCase):
             r = self.app.test_client().get('/api/masterwork/tempi-standard/AS_001693')
         self.assertEqual([f['fase'] for f in r.json['fasi']], ['10 TAGLIO', '20 SALDATURA'])
         self.assertEqual(r.json['totale_minuti'], 15.5)
+        # piu' codici in una volta, per il totale ore/gg uomo del cliente nel LIVE (Mauri, 05/12/2026)
+        with mock.patch.object(pp.requests, 'get', side_effect=finto):
+            r = self.app.test_client().post('/api/masterwork/tempi-standard', json={'codici': ['AS_001693', 'NIENTE']})
+        self.assertEqual(r.json, {'ok': True, 'minuti': {'AS_001693': 15.5, 'NIENTE': None}})
 
 
 if __name__ == '__main__':

@@ -1226,6 +1226,57 @@ def api_masterwork_codici_interni():
 _TEMPI_MW_CACHE = {'t': 0, 'dati': None}
 
 
+def _tempi_mw_dati():
+    """Anagrafica articoli di MasterWork (tempo_stimato per fase), in cache 10 minuti. None se non risponde."""
+    import time
+    url_mw = current_app.config.get('MASTERWORK_URL', '').rstrip('/')
+    if not url_mw:
+        return None
+    if time.time() - _TEMPI_MW_CACHE['t'] > 600 or _TEMPI_MW_CACHE['dati'] is None:
+        try:
+            r = requests.get(f'{url_mw}/api/analytics/articoli', timeout=15)
+            dati = r.json() if r.ok else None
+        except (requests.exceptions.RequestException, ValueError):
+            dati = None
+        if isinstance(dati, list):
+            _TEMPI_MW_CACHE.update(t=time.time(), dati=dati)
+    return _TEMPI_MW_CACHE['dati']
+
+
+@pp_bp.route('/api/masterwork/tempi-standard', methods=['POST'])
+def api_masterwork_tempi_standard_codici():
+    """{"codici": [codici cliente]} -> {"ok", "minuti": {codice: minuti/pezzo totali di tutte le fasi, o null se
+    il codice non ha tempi in MasterWork}}. Per il totale ore/gg uomo per cliente del LIVE (Mauri, 05/12/2026)."""
+    from concurrent.futures import ThreadPoolExecutor
+    codici = [str(c).strip() for c in ((request.get_json(silent=True) or {}).get('codici') or []) if str(c).strip()]
+    codici = list(dict.fromkeys(codici))[:300]
+    if not current_app.config.get('MASTERWORK_URL'):
+        return jsonify(ok=False, error='MASTERWORK_URL non impostato', minuti={})
+    dati = _tempi_mw_dati()
+    if dati is None:
+        return jsonify(ok=False, error='MasterWork non risponde', minuti={})
+    per_interno = {}
+    for a in dati:
+        k = (a.get('codice_interno') or '').strip().upper()
+        try:
+            per_interno[k] = per_interno.get(k, 0) + float(a.get('tempo_stimato') or 0)
+        except (TypeError, ValueError):
+            pass
+    app = current_app._get_current_object()
+
+    def uno(c):
+        with app.app_context():
+            return c, _info_masterwork(c)['codice_interno']
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        interni = dict(ex.map(uno, codici))
+    minuti = {}
+    for c in codici:
+        lista = [i.strip().upper() for i in (interni.get(c) or '').split(',') if i.strip()]
+        tot = sum(per_interno.get(i, 0) for i in lista)
+        minuti[c] = round(tot, 2) if tot > 0 else None
+    return jsonify(ok=True, minuti=minuti)
+
+
 @pp_bp.route('/api/masterwork/tempi-standard/<path:codice>')
 def api_masterwork_tempi_standard(codice):
     """Tempi standard fase per fase (anagrafica_articoli.tempo_stimato, minuti/pezzo) di un
