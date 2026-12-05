@@ -180,6 +180,9 @@ function nuovaAnomalia(){
 
 const parametro = new URLSearchParams(location.search).get('codice');
 if(parametro) document.getElementById('f-codice').value = parametro;
+// arrivando dall'etichetta ⏱/💶 di un codice si apre subito il suo popup (Mauri, 05/12/2026)
+const genereParam = new URLSearchParams(location.search).get('genere');
+if(parametro && genereParam) RIAPRI = genereParam + '|' + parametro;
 carica();
 setInterval(() => { if(!document.querySelector('.cla-overlay')) carica(); }, 60000);
 {% endblock %}

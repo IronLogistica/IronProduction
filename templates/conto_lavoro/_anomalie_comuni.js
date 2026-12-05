@@ -67,12 +67,18 @@ async function claCarica(codici){
   return lista;
 }
 
-// Etichetta rossa cliccabile "⚠️ N da risolvere" → pagina Anomalie filtrata sul codice
+// Etichette cliccabili separate (Mauri, 05/12/2026): ⏱ TEMPO = produzione, 💶 PREZZO = da trattare col cliente.
+// Portano alla pagina Anomalie e aprono il popup di quel codice per quel tipo.
 function claBadge(codice, grande){
-  const n = (CLA.perCodice[codice] || []).length;
-  if(!n) return '';
-  return `<a href="/conto-lavoro/anomalie?codice=${encodeURIComponent(codice)}" target="_blank" class="cla-badge${grande ? ' grande' : ''}"
-             title="Apri le anomalie di questo codice" onclick="event.stopPropagation()">⚠️ ${n} ${n === 1 ? 'anomalia' : 'anomalie'} da risolvere</a>`;
+  const voci = CLA.perCodice[codice] || [];
+  return ['TEMPO', 'PREZZO'].map(genere => {
+    const n = voci.filter(a => (a.genere || 'TEMPO') === genere).length;
+    if(!n) return '';
+    const testo = genere === 'TEMPO' ? `⏱ ${n} tempi/produzione` : `💶 ${n} prezzo`;
+    return `<a href="/conto-lavoro/anomalie?codice=${encodeURIComponent(codice)}&genere=${genere}" target="_blank"
+               class="cla-badge ${genere}${grande ? ' grande' : ''}" onclick="event.stopPropagation()"
+               title="Anomalie di ${genere === 'TEMPO' ? 'TEMPO (produzione)' : 'PREZZO (col cliente)'} da risolvere: clicca">${testo}</a>`;
+  }).join(' ');
 }
 // Il codice: se ha anomalie aperte diventa rosso e cliccabile (porta alla pagina Anomalie)
 function claCodice(codice){
@@ -93,6 +99,7 @@ function claPulsanteSegnala(articolo_id, codice, ordine_id, descr){
   .cla-badge{display:inline-block;margin-top:3px;padding:2px 7px;border-radius:5px;background:#5a1010;color:#fff !important;
     border:1px solid #ff4d4d;font-size:10px;font-weight:800;text-decoration:none;white-space:nowrap;animation:claLamp 1.4s infinite;cursor:pointer}
   .cla-badge.grande{font-size:12px;padding:4px 10px}
+  .cla-badge.PREZZO{background:#2a1a48;border-color:#a970ff;animation:none}
   @keyframes claLamp{50%{opacity:.6}}
   .cla-btn-segnala{background:transparent;color:#ff8a8a;border:1px solid #c0392b;border-radius:6px;padding:3px 8px;
     font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
