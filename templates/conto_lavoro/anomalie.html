@@ -22,7 +22,7 @@
 
 <div class="mon-section" style="padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
   <div><label class="modal-label" style="margin:0">Vista</label>
-    <select class="modal-input" id="f-vista" onchange="disegna()" style="width:170px">
+    <select class="modal-input" id="f-vista" onchange="GRUPPO_APERTO = null; disegna()" style="width:170px">
       <option value="aperte">Da risolvere</option><option value="risolte">Risolte</option></select></div>
   <div><label class="modal-label" style="margin:0">Provenienza</label>
     <select class="modal-input" id="f-fonte" onchange="disegna()" style="width:170px">
@@ -45,7 +45,7 @@
 const esc = claEsc;
 let ARTICOLI = [], RISOLTE = [];
 
-function claDopoModifica(){ carica(); }
+function claDopoModifica(){ RIAPRI = GRUPPO_APERTO; carica(); }
 
 async function carica(){
   const mag = await claJson('/conto-lavoro/api/magazzino');
@@ -56,7 +56,7 @@ async function carica(){
   const [mwRis, anRis] = await Promise.all([claJson('/conto-lavoro/api/anomalie-risolte'),
                                             claJson('/conto-lavoro/api/anomalie-angelo?stato=risolte')]);
   RISOLTE = [
-    ...(Array.isArray(mwRis) ? mwRis : []).map(a => ({fonte: 'OPERAIO', genere: 'TEMPO', codici: [], codice_interno: a.codice_interno,
+    ...(Array.isArray(mwRis) ? mwRis : []).filter(a => !a.eliminata).map(a => ({fonte: 'OPERAIO', genere: 'TEMPO', codici: [], codice_interno: a.codice_interno,
         chi: a.operaio, descrizione: a.motivo, quando: a.segnalata_il, risolta_il: a.risolta_il,
         risolta_da: a.risolta_da, nota: a.nota_risoluzione})),
     ...(Array.isArray(anRis) ? anRis : []).map(a => ({fonte: 'ANGELO', genere: a.tipo || 'TEMPO', codici: [a.codice], cliente: a.cliente,
@@ -84,51 +84,90 @@ const SEZIONI = [
   {genere: 'PREZZO', titolo: '💶 Anomalie di PREZZO', colore: '#a970ff',
    nota: 'Tempi già ottimizzati: si tratta solo col cliente — NON compaiono nel LIVE.'},
 ];
-function tabellaAperte(lista){
-  if(!lista.length) return '<div style="padding:12px;color:#1a9e5c;font-weight:700">✅ Nessuna anomalia da risolvere.</div>';
-  return `<table class="mon-table" style="width:100%"><thead><tr>
-      <th>Segnalata il</th><th>Da</th><th>Chi</th><th>Codice</th><th>Anomalia</th><th></th></tr></thead>
-    <tbody>${lista.map(a => `<tr>
-      <td style="white-space:nowrap">${esc(claData(a.quando))}</td>
-      <td>${fonteHtml(a.fonte)}</td>
-      <td><b>${esc(a.chi)}</b></td>
-      <td><b>${esc(a.codici.join(', '))}</b>
-        <div style="font-size:10px;color:var(--text-dim)">${esc(a.cliente || clienteDi(a.codici[0]))}${a.codice_interno ? ' · int. ' + esc(a.codice_interno) : ''}${a.fase ? ' · fase ' + esc(a.fase) : ''}${a.numero_ordine ? ' · ordine ' + esc(a.numero_ordine) : ''}</div></td>
-      <td style="font-size:13px;max-width:420px">${esc(a.descrizione)}</td>
-      <td><button class="btn btn-primary" style="background:#1a9e5c;white-space:nowrap" onclick="claRisolvi('${a.chiave}')">✅ È stato risolto</button></td>
-    </tr>`).join('')}</tbody></table>`;
+// Raggruppate per codice (Mauri, 05/12/2026): una riga per codice, le anomalie si aprono nel popup.
+let GRUPPI = {}, GRUPPO_APERTO = null, RIAPRI = null;
+const chiaveCodice = a => a.codici.join(', ') || ('int. ' + (a.codice_interno || '?'));
+function raggruppa(lista, sezione){
+  const mappa = new Map();
+  lista.forEach(a => {
+    const k = chiaveCodice(a);
+    if(!mappa.has(k)) mappa.set(k, {id: sezione + '|' + k, codice: k, sezione, voci: []});
+    mappa.get(k).voci.push(a);
+  });
+  const gruppi = [...mappa.values()];
+  gruppi.forEach(g => {
+    g.ultima = g.voci.reduce((m, a) => String(a.quando) > m ? String(a.quando) : m, '');
+    const p = g.voci[0];
+    g.cliente = p.cliente || clienteDi(p.codici[0]);
+    g.interni = [...new Set(g.voci.map(a => a.codice_interno).filter(Boolean))].join(', ');
+    g.ordini = [...new Set(g.voci.map(a => a.numero_ordine).filter(Boolean))].join(', ');
+    g.operai = g.voci.filter(a => a.fonte === 'OPERAIO').length;
+    g.angelo = g.voci.length - g.operai;
+    GRUPPI[g.id] = g;
+  });
+  return gruppi.sort((x, y) => y.ultima.localeCompare(x.ultima));
 }
-function tabellaRisolte(lista){
-  if(!lista.length) return '<div style="padding:12px;color:var(--text-dim)">Nessuna anomalia risolta.</div>';
+function tabellaGruppi(gruppi, aperte){
+  if(!gruppi.length) return aperte ? '<div style="padding:12px;color:#1a9e5c;font-weight:700">✅ Nessuna anomalia da risolvere.</div>'
+                                   : '<div style="padding:12px;color:var(--text-dim)">Nessuna anomalia risolta.</div>';
   return `<table class="mon-table" style="width:100%"><thead><tr>
-      <th>Segnalata il</th><th>Da</th><th>Chi</th><th>Codice</th><th>Anomalia</th><th>Risolta il</th><th>Da chi</th><th>Nota</th></tr></thead>
-    <tbody>${lista.map(a => `<tr>
-      <td style="white-space:nowrap">${esc(claData(a.quando))}</td>
-      <td>${fonteHtml(a.fonte)}</td>
-      <td>${esc(a.chi)}</td>
-      <td><b>${esc(a.codici.join(', ') || ('int. ' + (a.codice_interno || '')))}</b>
-        ${a.numero_ordine ? `<div style="font-size:10px;color:var(--text-dim)">ordine ${esc(a.numero_ordine)}</div>` : ''}</td>
-      <td style="font-size:12px;max-width:300px">${esc(a.descrizione)}</td>
-      <td style="white-space:nowrap">${esc(claData(a.risolta_il))}</td>
-      <td>${esc(a.risolta_da)}</td>
-      <td style="font-size:12px;max-width:300px;color:#1a9e5c">${esc(a.nota)}</td>
-    </tr>`).join('')}</tbody></table>`;
+      <th>Codice</th><th>Anomalie</th><th>Da</th><th>${aperte ? 'Ultima segnalazione' : 'Ultima risoluzione'}</th><th>Ultima anomalia</th><th></th></tr></thead>
+    <tbody>${gruppi.map(g => {
+      const ultima = aperte ? g.voci[0] : g.voci.slice().sort((x, y) => String(y.risolta_il).localeCompare(String(x.risolta_il)))[0];
+      return `<tr style="cursor:pointer" onclick="apriGruppo('${esc(g.id).replace(/'/g, '&#39;')}')">
+      <td><b style="font-size:14px">${esc(g.codice)}</b>
+        <div style="font-size:10px;color:var(--text-dim)">${esc(g.cliente)}${g.interni ? ' · int. ' + esc(g.interni) : ''}${g.ordini ? ' · ordine ' + esc(g.ordini) : ''}</div></td>
+      <td><span style="display:inline-block;min-width:26px;text-align:center;padding:3px 8px;border-radius:12px;font-weight:900;
+                       background:${aperte ? '#5a1010' : '#0f3d26'};color:#fff">${g.voci.length}</span></td>
+      <td style="white-space:nowrap;font-size:12px">${g.operai ? `<span style="color:#7fd3ff;font-weight:800">👷 ${g.operai}</span> ` : ''}${g.angelo ? `<span style="color:#ffc94d;font-weight:800">🧑‍💼 ${g.angelo}</span>` : ''}</td>
+      <td style="white-space:nowrap">${esc(claData(aperte ? g.ultima : ultima.risolta_il))}</td>
+      <td style="font-size:12px;max-width:420px;color:var(--text-dim)">${esc(String(ultima.descrizione || '').slice(0, 110))}${String(ultima.descrizione || '').length > 110 ? '…' : ''}</td>
+      <td><button class="btn btn-primary" style="white-space:nowrap" onclick="event.stopPropagation(); apriGruppo('${esc(g.id).replace(/'/g, '&#39;')}')">🔍 Apri</button></td>
+    </tr>`; }).join('')}</tbody></table>`;
+}
+function apriGruppo(id){
+  const g = GRUPPI[id];
+  if(!g){ GRUPPO_APERTO = null; return; }
+  GRUPPO_APERTO = id;
+  const aperte = document.getElementById('f-vista').value === 'aperte';
+  const sz = SEZIONI.find(x => x.genere === g.sezione) || SEZIONI[0];
+  const voci = g.voci.map(a => `<div style="border:1px solid #1e3a55;border-left:4px solid ${a.fonte === 'OPERAIO' ? '#7fd3ff' : '#ffc94d'};
+        border-radius:8px;padding:10px;margin-bottom:8px;background:#0c1b2b">
+      <div style="font-size:11px;color:#9fb8d0;margin-bottom:4px">${esc(claData(a.quando))} · ${fonteHtml(a.fonte)} · <b style="color:#fff">${esc(a.chi)}</b>${a.fase ? ' · fase ' + esc(a.fase) : ''}${a.numero_ordine ? ' · ordine ' + esc(a.numero_ordine) : ''}${a.codice_interno ? ' · int. ' + esc(a.codice_interno) : ''}</div>
+      <div style="font-size:14px">${esc(a.descrizione)}</div>
+      ${aperte ? `<div style="display:flex;gap:6px;margin-top:8px;justify-content:flex-end">
+          <button style="background:#33475e;border:1px solid #c0392b;color:#ff9a9a;border-radius:6px;padding:6px 10px;font-weight:800;cursor:pointer"
+                  onclick="claElimina('${a.chiave}')">🗑 Elimina</button>
+          <button style="background:#1a9e5c;border:0;color:#fff;border-radius:6px;padding:6px 10px;font-weight:800;cursor:pointer"
+                  onclick="claRisolvi('${a.chiave}')">✅ È stato risolto</button></div>`
+        : `<div style="font-size:12px;color:#1a9e5c;margin-top:6px">✅ ${esc(claData(a.risolta_il))} · ${esc(a.risolta_da)} — ${esc(a.nota)}</div>`}
+    </div>`).join('');
+  claFinestra(`<div class="cla-box" style="width:min(760px,96vw);max-height:90vh;display:flex;flex-direction:column;border-color:${sz.colore}">
+    <div class="cla-tit">${esc(g.codice)} <span style="font-size:13px;color:${sz.colore}">${sz.titolo}</span></div>
+    <div class="cla-sub">${esc(g.cliente)} — ${g.voci.length} ${aperte ? 'da risolvere' : 'risolte'}${aperte ? ' · 🗑 Elimina solo se inserita per errore (PIN di Angelo)' : ''}</div>
+    <div style="overflow-y:auto;flex:1">${voci}</div>
+    <div class="cla-azioni"><button class="cla-annulla" onclick="GRUPPO_APERTO = null; claChiudi()">Chiudi</button></div></div>`);
 }
 function disegna(){
   const box = document.getElementById('anomalie-box');
   const vista = document.getElementById('f-vista').value;
   const avviso = CLA.avviso ? `<div style="font-size:12px;color:#e0a800;margin-bottom:8px">⚠️ ${esc(CLA.avviso)}</div>` : '';
   const sorgente = filtra(vista === 'aperte' ? CLA.aperte : RISOLTE);
+  GRUPPI = {};
   box.innerHTML = avviso + SEZIONI.map(sz => {
     const lista = sorgente.filter(a => (a.genere || 'TEMPO') === sz.genere);
+    const gruppi = raggruppa(lista, sz.genere);
     return `<div class="mon-section" style="margin-bottom:16px;border-left:4px solid ${sz.colore}">
       <div style="padding:12px 14px;border-bottom:1px solid var(--border)">
         <b style="color:${sz.colore};font-size:15px">${sz.titolo}</b>
-        <span style="font-size:12px;color:var(--text-dim)"> — ${lista.length} ${vista === 'aperte' ? 'da risolvere' : 'risolte'}</span>
+        <span style="font-size:12px;color:var(--text-dim)"> — ${lista.length} ${vista === 'aperte' ? 'da risolvere' : 'risolte'} su ${gruppi.length} ${gruppi.length === 1 ? 'codice' : 'codici'}</span>
         <div style="font-size:11px;color:var(--text-dim);margin-top:2px">${sz.nota}</div></div>
-      <div style="padding:10px 14px;overflow-x:auto">${vista === 'aperte' ? tabellaAperte(lista) : tabellaRisolte(lista)}</div>
+      <div style="padding:10px 14px;overflow-x:auto">${tabellaGruppi(gruppi, vista === 'aperte')}</div>
     </div>`;
   }).join('');
+  // dopo "risolto"/"elimina" si torna al popup dello stesso codice, se ha ancora anomalie
+  if(RIAPRI && !document.querySelector('.cla-overlay') && GRUPPI[RIAPRI]) apriGruppo(RIAPRI);
+  RIAPRI = null;
 }
 
 function nuovaAnomalia(){

@@ -215,3 +215,42 @@ function claRisolvi(chiave){
     if(typeof claDopoModifica === 'function') claDopoModifica();
   };
 }
+
+// 🗑 Elimina un'anomalia inserita per errore — solo Angelo, con PIN (Mauri, 05/12/2026)
+function claElimina(chiave){
+  const a = CLA.aperte.find(x => x.chiave === chiave);
+  if(!a) return;
+  claFinestra(`<div class="cla-box rossa">
+    <div class="cla-tit">🗑 Elimina anomalia</div>
+    <div class="cla-cit">“${claEsc(a.descrizione)}”</div>
+    <div class="cla-sub"><span class="cla-genere ${a.genere}">${CLA_GENERI[a.genere] || ''}</span> ${a.fonte === 'OPERAIO' ? '👷' : '🧑‍💼'} ${claEsc(a.chi)} · ${claEsc(a.codici.join(', '))} · ${claEsc(claData(a.quando))}</div>
+    <div class="cla-sub">Solo se è stata <b>inserita per errore</b>: sparisce dalle aperte e dalle risolte. Serve il PIN di Angelo.</div>
+    <label class="cla-lab">PIN di Angelo *</label>
+    <input id="cla-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+    <div class="cla-err" id="cla-err"></div>
+    <div class="cla-azioni"><button class="cla-annulla" onclick="claChiudi()">Annulla</button>
+      <button class="cla-ok rosso" id="cla-conferma">🗑 Elimina</button></div></div>`);
+  const campo = document.getElementById('cla-pin');
+  setTimeout(() => campo.focus(), 50);
+  const conferma = async () => {
+    const pin = campo.value.trim();
+    if(!pin){ document.getElementById('cla-err').textContent = 'Inserisci il PIN di Angelo.'; return; }
+    let d;
+    if(a.tipo === 'mwt' || a.tipo === 'mw'){
+      const mw_id = a.tipo === 'mwt' ? CLA_OFFSET_TEMPI + a.id : a.id;
+      d = await claPost('/conto-lavoro/api/anomalie-risolte/elimina', {mw_id, pin, operaio: a.chi,
+            codice_interno: a.codice_interno, motivo: a.descrizione, segnalata_il: a.quando});
+      if(d && d.ok) claPost(a.tipo === 'mwt' ? '/api/masterwork/anomalie-tempi/segna-lette' : '/api/masterwork/anomalie/segna-lette', {ids: [a.id]});
+    } else {
+      d = await claPost(`/conto-lavoro/api/anomalie-angelo/${a.id}/elimina`, {pin});
+    }
+    if(!d || !d.ok){ document.getElementById('cla-err').textContent = (d && d.error) || 'Errore di rete'; campo.select(); return; }
+    CLA.aperte = CLA.aperte.filter(x => x.chiave !== chiave);
+    Object.keys(CLA.perCodice).forEach(c => { CLA.perCodice[c] = CLA.perCodice[c].filter(x => x.chiave !== chiave);
+                                             if(!CLA.perCodice[c].length) delete CLA.perCodice[c]; });
+    claChiudi();
+    if(typeof claDopoModifica === 'function') claDopoModifica();
+  };
+  document.getElementById('cla-conferma').onclick = conferma;
+  campo.addEventListener('keydown', e => { if(e.key === 'Enter') conferma(); });
+}

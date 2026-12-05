@@ -1024,6 +1024,7 @@ def api_anomalie_risolte():
     righe = ClAnomaliaRisolta.query.order_by(ClAnomaliaRisolta.risolta_il.desc()).limit(500).all()
     return jsonify([{'mw_id': a.mw_id, 'operaio': a.operaio, 'codice_interno': a.codice_interno, 'motivo': a.motivo,
                      'nota_risoluzione': a.nota_risoluzione, 'risolta_da': a.risolta_da,
+                     'eliminata': a.risolta_da == ELIMINATA_DA,
                      'segnalata_il': a.segnalata_il.isoformat() if a.segnalata_il else '',
                      'risolta_il': a.risolta_il.isoformat() if a.risolta_il else ''} for a in righe])
 
@@ -1061,6 +1062,60 @@ def api_risolvi_anomalia():
     except IntegrityError:
         db.session.rollback()
         return jsonify(ok=False, error='Anomalia già segnata come risolta.'), 409
+    return jsonify(ok=True)
+
+
+# ── Eliminare un'anomalia inserita per errore (Mauri, 05/12/2026) ───────────
+# Solo Angelo, con il PIN (CL_PIN_ANGELO su Railway; se non impostato vale 1234).
+# - anomalia di Angelo (cl_anomalia): cancellata davvero, resta solo nell'audit;
+# - anomalia tempi dell'operaio (MasterWork): qui non si può cancellare il record di
+#   MasterWork, quindi si chiude in cl_anomalia_risolta con risolta_da=ELIMINATA e
+#   non compare né tra le aperte né tra le risolte.
+PIN_ELIMINA_PREDEFINITO = '1234'
+ELIMINATA_DA = 'ELIMINATA'
+
+
+def _pin_elimina_ok(pin):
+    atteso = _pin_angelo() or PIN_ELIMINA_PREDEFINITO
+    pin = str(pin or '').strip()
+    return bool(pin) and hmac.compare_digest(pin.encode(), atteso.encode())
+
+
+def _pin_elimina_errato():
+    return jsonify(ok=False, error='PIN di Angelo errato: anomalia non eliminata.'), 403
+
+
+@cl_bp.post('/api/anomalie-risolte/elimina')
+def api_elimina_anomalia_operaio():
+    """{"mw_id", "pin", e la fotografia dell'anomalia (operaio, codice_interno, motivo, segnalata_il)}."""
+    errore = _schema_anomalie_mancante()
+    if errore:
+        return errore
+    d = request.get_json(silent=True) or {}
+    if not _pin_elimina_ok(d.get('pin')):
+        return _pin_elimina_errato()
+    try:
+        mw_id = int(d.get('mw_id'))
+    except (TypeError, ValueError):
+        return jsonify(ok=False, error='Anomalia non indicata.'), 400
+    if ClAnomaliaRisolta.query.filter_by(mw_id=mw_id).first():
+        return jsonify(ok=False, error='Anomalia già chiusa.'), 409
+    segnalata_il = None
+    try:
+        segnalata_il = datetime.fromisoformat(str(d.get('segnalata_il') or '')[:26]) if d.get('segnalata_il') else None
+    except ValueError:
+        pass
+    a = ClAnomaliaRisolta(mw_id=mw_id, operaio=str(d.get('operaio') or '')[:120],
+                          codice_interno=str(d.get('codice_interno') or '')[:80],
+                          motivo=str(d.get('motivo') or '')[:5000], segnalata_il=segnalata_il,
+                          nota_risoluzione='Eliminata da Angelo: inserita per errore', risolta_da=ELIMINATA_DA)
+    db.session.add(a)
+    _audit('ANOMALIA_ELIMINATA', 'cl_anomalia_risolta', mw_id, prima={'operaio': a.operaio, 'motivo': a.motivo})
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(ok=False, error='Anomalia già chiusa.'), 409
     return jsonify(ok=True)
 
 
@@ -1151,6 +1206,22 @@ def api_risolvi_anomalia_angelo(aid):
     db.session.commit()
     return jsonify(ok=True, anomalia=_anomalia_dict(an))
 
+
+
+@cl_bp.post('/api/anomalie-angelo/<int:aid>/elimina')
+def api_elimina_anomalia_angelo(aid):
+    """{"pin"}: cancella un'anomalia di Angelo inserita per errore."""
+    errore = _schema_anomalie_angelo_mancante()
+    if errore:
+        return errore
+    if not _pin_elimina_ok((request.get_json(silent=True) or {}).get('pin')):
+        return _pin_elimina_errato()
+    an = db.session.get(ClAnomalia, aid) or abort(404)
+    prima = _anomalia_dict(an)
+    db.session.delete(an)
+    _audit('ANOMALIA_ELIMINATA', 'cl_anomalia', aid, prima=prima)
+    db.session.commit()
+    return jsonify(ok=True)
 
 
 # ── TRIPLE WATCH: Ordine cliente <-> DDT di vendita <-> Fattura (Mauri, 28/11/2026) ──
