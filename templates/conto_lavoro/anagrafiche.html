@@ -47,6 +47,19 @@
     Tutti i codici articolo dei clienti, raggruppati per cliente — anche quelli senza ancora un ordine confermato.
     Giacenza = quanto risulta dai movimenti di magazzino; resta a 0 finché il modulo DDT di ricezione non è attivo.
   </p>
+  <!-- RICERCA ARTICOLO (Mauri, 05/12/2026): codice cliente, nostro codice (MasterWork) o descrizione -->
+  <div class="mon-section" style="padding:10px 14px;margin-bottom:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;z-index:20;overflow:visible">
+    <div style="position:relative;flex:1;min-width:280px;max-width:560px">
+      <input class="modal-input" id="cerca-art" autocomplete="off" style="width:100%;font-size:15px;padding:9px 34px 9px 12px"
+             placeholder="🔍 Cerca articolo: codice cliente, nostro codice o descrizione"
+             oninput="cercaArticolo()" onkeydown="tastiCerca(event)" onfocus="cercaArticolo()">
+      <button type="button" id="cerca-x" onclick="pulisciCerca()" title="Pulisci"
+              style="display:none;position:absolute;right:6px;top:50%;transform:translateY(-50%);background:transparent;border:0;color:var(--text-dim);font-size:16px;cursor:pointer">✕</button>
+      <div id="cerca-sugg" style="display:none;position:absolute;z-index:60;top:100%;left:0;right:0;margin-top:2px;max-height:360px;overflow:auto;
+           background:#0a1623;border:1px solid #1e6fa5;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.5)"></div>
+    </div>
+    <span id="cerca-esito" style="font-size:12px;color:var(--text-dim)"></span>
+  </div>
   <div id="magazzino-box">Caricamento...</div>
 </div>
 {% endif %}
@@ -430,15 +443,15 @@ async function caricaMagazzino(){
   const codici = [...new Set(gruppi.flatMap(g => g.articoli.map(a => a.codice)))];
   await Promise.all([claCarica(codici), caricaStorico(codici)]);
   box.innerHTML = gruppi.map(g => `
-    <div class="mon-section" style="margin-bottom:16px">
+    <div class="mon-section mag-gruppo" style="margin-bottom:16px">
       <div style="padding:12px 14px;border-bottom:1px solid var(--border)"><b>👥 ${esc(g.cliente)}</b>
         <span style="font-size:11px;color:var(--text-dim)"> — ${g.articoli.length} codice/i</span></div>
       <div style="padding:10px 14px;overflow-x:auto">
         <table class="mon-table" style="width:100%">
           <thead><tr><th></th><th>Codice</th><th>Descrizione</th><th title="Deciso da Angelo: lo vedono gli operai sul cellulare">Stato</th><th>Lavorazione</th><th>U.M.</th><th>Giacenza</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo da produrre</th><th title="Disegni del codice: si aprono e si stampano dal popup del LIVE">Disegni</th><th>Anomalie / storico</th></tr></thead>
-          <tbody>${g.articoli.map(a => `<tr>
+          <tbody>${g.articoli.map(a => `<tr class="mag-riga" data-codice="${esc(a.codice)}" data-cerca="${esc((a.codice + ' ' + a.descrizione + ' ' + g.cliente).toUpperCase())}">
               <td>${a.ha_foto ? `<img src="/conto-lavoro/api/articoli/${a.articolo_id}/foto" style="width:28px;height:28px;object-fit:cover;border-radius:4px">` : '📦'}</td>
-              <td>${claCodice(a.codice)}</td><td>${esc(a.descrizione)}</td>
+              <td>${claCodice(a.codice)}<div class="mag-int" style="font-size:10px;color:#7fd3ff;font-weight:700">${INTERNI_MAG[a.codice] ? 'int. ' + esc(INTERNI_MAG[a.codice]) : ''}</div></td><td>${esc(a.descrizione)}</td>
               <td><select data-prima="${a.stato_articolo ? a.stato_articolo.stato : ''}" onchange="salvaStatoArticolo(${a.articolo_id}, '${esc(a.codice).replace(/'/g, "\\'")}', this)"
                     style="font-weight:800;color:${a.stato_articolo ? COLORI_ART[a.stato_articolo.stato] : 'inherit'}"
                     title="${a.stato_articolo ? esc(a.stato_articolo.nota + ' — ' + a.stato_articolo.segnalato_da + ' ' + a.stato_articolo.il) : 'Normale'}">
@@ -457,7 +470,107 @@ async function caricaMagazzino(){
         </table>
       </div>
     </div>`).join('');
+  ELENCO_CERCA = gruppi.flatMap(g => g.articoli.map(a => ({codice: a.codice, descrizione: a.descrizione, cliente: g.cliente})));
+  filtraMagazzino();
+  caricaInterniMag(codici);
 }
+
+// ── RICERCA ARTICOLO con menù di suggerimenti (Mauri, 05/12/2026) ─────────
+// Cerca nel codice cliente, nel nostro codice (codice interno MasterWork) e nella descrizione:
+// tutte le parole scritte devono esserci. Filtra subito l'elenco del magazzino, senza scorrere.
+let ELENCO_CERCA = [], INTERNI_MAG = {}, SUGG = [], SUGG_SEL = -1;
+async function caricaInterniMag(codici){
+  const mancanti = codici.filter(c => !(c in INTERNI_MAG));
+  for(let k = 0; k < mancanti.length; k += 200){
+    try{
+      const r = await fetch('/api/masterwork/codici-interni', {method:'POST', headers:{'Content-Type':'application/json'},
+                                                               body: JSON.stringify({codici: mancanti.slice(k, k + 200)})});
+      Object.assign(INTERNI_MAG, await r.json());
+    }catch(e){ break; }
+  }
+  document.querySelectorAll('tr.mag-riga').forEach(tr => {
+    const int = INTERNI_MAG[tr.dataset.codice] || '';
+    const el = tr.querySelector('.mag-int');
+    if(el) el.textContent = int ? 'int. ' + int : '';
+  });
+  filtraMagazzino();
+}
+const parole = q => q.trim().toUpperCase().split(/\s+/).filter(Boolean);
+const testoArt = a => (a.codice + ' ' + (INTERNI_MAG[a.codice] || '') + ' ' + a.descrizione + ' ' + a.cliente).toUpperCase();
+function filtraMagazzino(){
+  const q = parole(document.getElementById('cerca-art').value);
+  document.getElementById('cerca-x').style.display = q.length ? '' : 'none';
+  let trovati = 0;
+  document.querySelectorAll('.mag-gruppo').forEach(gr => {
+    let visibili = 0;
+    gr.querySelectorAll('tr.mag-riga').forEach(tr => {
+      const testo = tr.dataset.cerca + ' ' + (INTERNI_MAG[tr.dataset.codice] || '').toUpperCase();
+      const ok = q.every(p => testo.includes(p));
+      tr.style.display = ok ? '' : 'none';
+      if(ok) visibili++;
+    });
+    gr.style.display = visibili ? '' : 'none';
+    trovati += visibili;
+  });
+  document.getElementById('cerca-esito').textContent = q.length
+    ? (trovati ? `${trovati} codic${trovati === 1 ? 'e trovato' : 'i trovati'}` : '❌ Nessun codice trovato') : '';
+}
+function cercaArticolo(){
+  filtraMagazzino();
+  const q = parole(document.getElementById('cerca-art').value);
+  const box = document.getElementById('cerca-sugg');
+  if(!q.length){ box.style.display = 'none'; return; }
+  const punti = a => {
+    const c = a.codice.toUpperCase(), i = (INTERNI_MAG[a.codice] || '').toUpperCase(), t = q.join(' ');
+    return c === t || i === t ? 0 : (c.startsWith(t) || i.startsWith(t) ? 1 : (c.includes(t) || i.includes(t) ? 2 : 3));
+  };
+  SUGG = ELENCO_CERCA.filter(a => q.every(p => testoArt(a).includes(p)))
+    .sort((a, b) => punti(a) - punti(b) || a.codice.localeCompare(b.codice)).slice(0, 12);
+  SUGG_SEL = -1;
+  if(!SUGG.length){ box.innerHTML = '<div style="padding:10px;font-size:12px;color:#9fb8d0">Nessun codice trovato</div>'; box.style.display = ''; return; }
+  const evid = t => { let h = esc(t); q.forEach(p => { h = h.replace(new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), m => `<mark style="background:#e0a800;color:#000;border-radius:2px">${m}</mark>`); }); return h; };
+  box.innerHTML = SUGG.map((a, k) => `<div class="sugg-voce" data-k="${k}" onmousedown="event.preventDefault(); scegliSugg(${k})"
+      style="padding:8px 10px;cursor:pointer;border-bottom:1px solid #132a42">
+      <b>${evid(a.codice)}</b>${INTERNI_MAG[a.codice] ? ` <span style="color:#7fd3ff;font-weight:700">· int. ${evid(INTERNI_MAG[a.codice])}</span>` : ''}
+      <div style="font-size:11px;color:#9fb8d0">${evid(a.descrizione)} — 👥 ${esc(a.cliente)}</div></div>`).join('');
+  box.style.display = '';
+}
+function evidenziaSugg(){
+  document.querySelectorAll('#cerca-sugg .sugg-voce').forEach((el, k) => {
+    el.style.background = k === SUGG_SEL ? '#1e3a55' : '';
+    if(k === SUGG_SEL) el.scrollIntoView({block: 'nearest'});
+  });
+}
+function tastiCerca(e){
+  const box = document.getElementById('cerca-sugg');
+  if(e.key === 'ArrowDown' && SUGG.length){ e.preventDefault(); SUGG_SEL = Math.min(SUGG.length - 1, SUGG_SEL + 1); evidenziaSugg(); }
+  else if(e.key === 'ArrowUp' && SUGG.length){ e.preventDefault(); SUGG_SEL = Math.max(0, SUGG_SEL - 1); evidenziaSugg(); }
+  else if(e.key === 'Enter'){ e.preventDefault(); if(SUGG_SEL >= 0) scegliSugg(SUGG_SEL); else box.style.display = 'none'; }
+  else if(e.key === 'Escape'){ if(box.style.display !== 'none') box.style.display = 'none'; else pulisciCerca(); }
+}
+// Scelto un codice dal menù: l'elenco mostra solo quello e ci si porta sopra
+function scegliSugg(k){
+  const a = SUGG[k];
+  if(!a) return;
+  document.getElementById('cerca-art').value = a.codice;
+  document.getElementById('cerca-sugg').style.display = 'none';
+  filtraMagazzino();
+  const tr = [...document.querySelectorAll('tr.mag-riga')].find(t => t.dataset.codice === a.codice);
+  if(tr){
+    tr.scrollIntoView({behavior: 'smooth', block: 'center'});
+    tr.style.transition = 'background .3s'; tr.style.background = 'rgba(224,168,0,.25)';
+    setTimeout(() => { tr.style.background = ''; }, 1800);
+  }
+}
+function pulisciCerca(){
+  document.getElementById('cerca-art').value = '';
+  document.getElementById('cerca-sugg').style.display = 'none';
+  filtraMagazzino();
+}
+document.addEventListener('click', e => {
+  const box = document.getElementById('cerca-sugg');
+  if(box && !box.contains(e.target) && e.target.id !== 'cerca-art') box.style.display = 'none';
+});
 
 // DISEGNI del codice (Mauri, 05/12/2026): si caricano qui (solo Angelo), nel LIVE si aprono e si stampano
 async function apriDisegni(aid, codice){
