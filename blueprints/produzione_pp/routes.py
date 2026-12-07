@@ -1475,6 +1475,39 @@ def api_masterwork_prodotto_ultima_fase():
     return jsonify(ok=True, prodotto=prodotto)
 
 
+_IN_PRODUZIONE_MW_CACHE = {'t': 0, 'dati': None}
+
+
+@pp_bp.route('/api/masterwork/in-produzione')
+def api_masterwork_in_produzione():
+    """Codici IN PRODUZIONE adesso in MasterWork (lavori IN CORSO), con chi li sta facendo — per mettere in cima
+    e in evidenza la riga nel LIVE Conto Lavoro (Mauri, 07/12/2026). Legge /live_squadre/dati di MasterWork
+    (la pagina LIVE SQUADRE), in cache 15 secondi.
+    Risposta: {"ok", "lavori": [{"codice", "operaio", "fase", "descrizione", "dalle", "minuti"}]}."""
+    import time
+    url_mw = current_app.config.get('MASTERWORK_URL', '').rstrip('/')
+    if not url_mw:
+        return jsonify(ok=False, error='MASTERWORK_URL non impostato', lavori=[])
+    if time.time() - _IN_PRODUZIONE_MW_CACHE['t'] > 15 or _IN_PRODUZIONE_MW_CACHE['dati'] is None:
+        try:
+            r = requests.get(f'{url_mw}/live_squadre/dati', timeout=8)
+            dati = r.json() if r.ok else None
+        except (requests.exceptions.RequestException, ValueError):
+            dati = None
+        if not isinstance(dati, dict):
+            return jsonify(ok=False, error='MasterWork non risponde', lavori=[])
+        lavori = []
+        for g in dati.get('gruppi') or []:
+            for c in g.get('cards') or []:
+                for l in c.get('lavori') or []:
+                    if str(l.get('codice') or '').strip():
+                        lavori.append({'codice': str(l['codice']).strip().upper(), 'operaio': c.get('nome') or '',
+                                       'fase': l.get('fase') or '', 'descrizione': l.get('descrizione') or '',
+                                       'dalle': l.get('dalle') or '', 'minuti': l.get('minuti')})
+        _IN_PRODUZIONE_MW_CACHE.update(t=time.time(), dati=lavori)
+    return jsonify(ok=True, lavori=_IN_PRODUZIONE_MW_CACHE['dati'])
+
+
 @pp_bp.route('/api/masterwork/dichiarazioni-ultima-fase', methods=['POST'])
 def api_masterwork_dichiarazioni_ultima_fase():
     """CARICHI di produzione del popup Movimenti del LIVE Conto Lavoro (Mauri, 05/12/2026): le dichiarazioni

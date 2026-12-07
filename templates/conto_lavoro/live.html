@@ -18,6 +18,12 @@
   .intestazione-cliente{display:flex;align-items:center;gap:10px;background:#0f2237;border-radius:8px 8px 0 0;
     padding:10px 14px;font-weight:800;font-size:14px;border-bottom:2px solid var(--accent)}
   .colonne-cliente{display:flex;gap:12px;align-items:flex-start}
+  tr.in-produzione td{background:rgba(26,158,92,.16)!important;border-top:2px solid #1fd17a;border-bottom:2px solid #1fd17a}
+  tr.in-produzione td:first-child{border-left:6px solid #1fd17a;animation:inprod 1.6s ease-in-out infinite}
+  @keyframes inprod{50%{border-left-color:#0b5c35}}
+  .tag-in-prod{display:inline-block;margin-top:4px;padding:3px 8px;border-radius:6px;background:#0f5132;color:#d4ffe7;
+    border:1px solid #1fd17a;font-size:11px;font-weight:700;line-height:1.3}
+  .tag-in-prod b{color:#fff;font-size:12px}
   .colonne-cliente > table{flex:1;min-width:0}
   table{width:100%;border-collapse:collapse;font-size:12px;background:#0a1623;border-radius:0 0 8px 8px;overflow:hidden}
   th{background:#0f2237;color:#4d9fd6;padding:8px;text-transform:uppercase;font-size:10px;text-align:center}
@@ -186,6 +192,21 @@ async function caricaCodiciInterni(codici){
     Object.assign(codiciInterni, await r.json());
   }catch(e){}
 }
+// IN PRODUZIONE adesso (lavori IN CORSO in MasterWork): la riga va in cima al gruppo del cliente, evidenziata,
+// con chi la sta facendo (Mauri, 07/12/2026)
+let inProduzione = [];
+async function caricaInProduzione(){
+  try{
+    const d = await (await fetch('/api/masterwork/in-produzione')).json();
+    if(d && d.ok) inProduzione = d.lavori || [];
+  }catch(e){}
+}
+function lavoriInCorso(m){
+  const chiavi = new Set([String(m.codice || '').trim().toUpperCase(),
+    ...String(codiciInterni[m.codice] || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean)]);
+  return inProduzione.filter(l => chiavi.has(l.codice));
+}
+const durata = min => min == null || isNaN(min) ? '' : (min >= 60 ? `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, '0')}m` : `${min} min`);
 // TEMPI per pezzo (somma di tutte le fasi, MasterWork) per il totale ore/gg uomo del cliente — Mauri, 05/12/2026
 let minutiPezzo = {};
 async function caricaMinutiPezzo(codici){
@@ -477,7 +498,7 @@ async function carica(){
   {
     const codici = [...new Set(gruppi.flatMap(g => g.ordini.flatMap(o => o.righe.map(r => r.codice))))];
     await caricaCodiciInterni(codici);
-    await Promise.all([caricaAnomalie(codici), caricaProdottoMW(gruppi), caricaMinutiPezzo(codici)]);
+    await Promise.all([caricaAnomalie(codici), caricaProdottoMW(gruppi), caricaMinutiPezzo(codici), caricaInProduzione()]);
   }
   if(!Array.isArray(gruppi) || !gruppi.length){
     box.innerHTML = '<div class="vuoto">Nessun ordine confermato al momento.</div>';
@@ -556,8 +577,8 @@ async function carica(){
     return `<b>${m.parti.length} ordini</b><div class="descr">${m.parti.map(({o}) => esc(o.numero_ordine)).join(' · ')}</div>
       ${m.n_sospesi ? `<span class="tag tag-sospeso">⏸ ${m.n_sospesi} SOSPES${m.n_sospesi === 1 ? 'O' : 'I'}</span>` : ''}`;
   };
-  const rigaHtml = m => { const i = righeLive.push(m) - 1; return `
-    <tr class="${m.tutti_sospesi ? 'sospeso' : ''} ${m.stato_articolo && m.stato_articolo.stato === 'SOSPESO' ? 'art-sospeso' : ''}">
+  const rigaHtml = m => { const i = righeLive.push(m) - 1; const inCorso = lavoriInCorso(m); return `
+    <tr class="${m.tutti_sospesi ? 'sospeso' : ''} ${m.stato_articolo && m.stato_articolo.stato === 'SOSPESO' ? 'art-sospeso' : ''} ${inCorso.length ? 'in-produzione' : ''}">
       <td class="codice-cella" onclick="apriPopup(${i})" title="Clicca per ingrandire">
         ${m.ha_foto
           ? `<img class="miniatura" src="/conto-lavoro/api/articoli/${m.articolo_id}/foto" loading="lazy">`
@@ -566,7 +587,8 @@ async function carica(){
         <div><div class="codice">${esc(m.codice)}</div><div class="descr">${esc(m.descrizione)}</div>
           ${m.stato_articolo ? `<span class="tag-stato ${m.stato_articolo.stato}" title="${esc(m.stato_articolo.nota)}">${ICONE_STATO[m.stato_articolo.stato] || ''} ${esc(m.stato_articolo.testo)}</span>` : ''}
           ${m.revisione ? `<span class="tag tag-revisione" title="${esc(m.revisione.nota)}">🔁 DA REVISIONARE</span>` : ''}
-          ${anomaliePerCodice(m.codice).length ? `<span class="tag tag-anomalia">⚠️ ${anomaliePerCodice(m.codice).length} ANOMALIA</span>` : ''}</div>
+          ${anomaliePerCodice(m.codice).length ? `<span class="tag tag-anomalia">⚠️ ${anomaliePerCodice(m.codice).length} ANOMALIA</span>` : ''}
+          ${inCorso.map(l => `<div class="tag-in-prod" title="${esc(l.descrizione)}">🟢 IN PRODUZIONE · <b>${esc(l.operaio)}</b>${l.descrizione || l.fase ? ` · ${esc(l.descrizione || l.fase)}` : ''}${l.dalle ? ` · dalle ${esc(l.dalle)}` : ''}${durata(l.minuti) ? ` (${durata(l.minuti)})` : ''}</div>`).join('')}</div>
       </td>
       <td>${codiciInterni[m.codice]
             ? `<span class="cod-interno">${esc(codiciInterni[m.codice])}</span>`
@@ -590,7 +612,9 @@ async function carica(){
   const sezione = (tipo, titolo, classe) => {
     const html = gruppi.map(g => {
       // Una riga per codice, con tanti codici si divide su 2 colonne affiancate (richiesta di Mauri, 29/09/2026).
-      const righeFlat = unisci(g, tipo);
+      // il codice IN PRODUZIONE adesso sale in cima al gruppo del cliente (ordinamento stabile per gli altri)
+      const righeFlat = unisci(g, tipo).map((m, k) => ({m, k, su: lavoriInCorso(m).length ? 0 : 1}))
+        .sort((a, b) => a.su - b.su || a.k - b.k).map(x => x.m);
       if(!righeFlat.length) return '';
       elencoStampa[tipo].push(...righeFlat);
       const meta = Math.ceil(righeFlat.length / 2);
