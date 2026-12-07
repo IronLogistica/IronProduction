@@ -84,5 +84,22 @@ class TestFotoMasterWork(unittest.TestCase):
                          [('2026-12-03', 'IGOR', 6, 'SALDATURA'), ('2026-12-01', 'BOYKO VASYL', 4, 'SALDATURA')])
 
 
+    def test_in_produzione(self):
+        """Codici IN CORSO in MasterWork per il LIVE Conto Lavoro (07/12/2026), da /live_squadre/dati."""
+        pp._IN_PRODUZIONE_MW_CACHE.update(t=0, dati=None)
+        def finto_get(url, timeout=None, **k):
+            self.assertTrue(url.endswith('/live_squadre/dati'))
+            m = mock.Mock(ok=True)
+            m.json.return_value = {'gruppi': [
+                {'nome': 'FEMAC SRL', 'cards': [{'nome': 'BOYKO VASYL', 'lavori': [
+                    {'codice': 'fc128', 'fase': 'B', 'descrizione': 'SALDATURA', 'dalle': '08:10', 'minuti': 75}]}]},
+                {'nome': 'DA ASSEGNARE LAVORO', 'cards': [{'nome': 'IGOR', 'lavori': []}]}]}
+            return m
+        with mock.patch.object(pp.requests, 'get', side_effect=finto_get):
+            r = self.app.test_client().get('/api/masterwork/in-produzione')
+        self.assertEqual(r.json, {'ok': True, 'lavori': [{'codice': 'FC128', 'operaio': 'BOYKO VASYL', 'fase': 'B',
+                                                          'descrizione': 'SALDATURA', 'dalle': '08:10', 'minuti': 75}]})
+
+
 if __name__ == '__main__':
     unittest.main()
