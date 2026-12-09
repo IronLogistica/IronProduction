@@ -1406,6 +1406,35 @@ def _ordine_della_riga_ddt(numero_rif, data_doc, cliente_id, ordini_doc):
     return ordini_doc[0] if len(ordini_doc) == 1 else None
 
 
+def _ultimi_ddt(ordini):
+    """ULTIMO DDT di vendita che ha evaso ogni codice degli ordini indicati (Mauri, 09/12/2026, per gli
+    "Ultimi ordini chiusi" del LIVE): {(ordine_id, CODICE): {"numero", "anno", "data"}}. Stessa regola di
+    abbinamento riga DDT -> ordine dell'evasione automatica (_ricalcola_evasa_da_ddt)."""
+    if not ordini or versione_schema() < VERSIONE_SCHEMA_TRIPLE_WATCH:
+        return {}
+    ids = {o.id for o in ordini}
+    codici = {(r.articolo.codice or '').strip().upper() for o in ordini for r in o.righe if r.articolo}
+    if not codici:
+        return {}
+    righe = (db.session.query(ClTwRiga, ClTwDocumento)
+             .join(ClTwDocumento, ClTwDocumento.id == ClTwRiga.documento_id)
+             .filter(ClTwDocumento.tipo == 'DDT', db.func.upper(db.func.trim(ClTwRiga.codice)).in_(codici)).all())
+    ordini_doc, ultimi = {}, {}
+    for r, d in righe:
+        if d.id not in ordini_doc:
+            ordini_doc[d.id] = [o for rif in d.riferimenti if rif.tipo_rif == 'ORDINE'
+                                for o in (_ordini_per_numero(rif.numero_rif, d.data_documento, d.cliente_id) or
+                                          _ordini_per_numero(rif.numero_rif, d.data_documento))]
+        o = _ordine_della_riga_ddt(r.numero_ordine_rif, d.data_documento, d.cliente_id, ordini_doc[d.id])
+        if not o or o.id not in ids:
+            continue
+        k = (o.id, (r.codice or '').strip().upper())
+        chiave = (d.data_documento.isoformat() if d.data_documento else '', d.id)
+        if k not in ultimi or chiave > ultimi[k][0]:
+            ultimi[k] = (chiave, {'numero': d.numero, 'anno': d.anno, 'data': chiave[0]})
+    return {k: v[1] for k, v in ultimi.items()}
+
+
 def _ricalcola_evasa_da_ddt(ordine_ids):
     """EVASIONE AUTOMATICA (Mauri, 28/11/2026): la quantita' evasa (consegnata) di ogni riga
     d'ordine = somma dei pezzi di quel codice nei DDT di vendita caricati che evadono quell'ordine.
@@ -2298,6 +2327,13 @@ def api_live():
     revisioni = _revisioni(r.id for o in ordini for r in o.righe)
     lavorazioni = _lavorazioni(articolo_ids)
     stati_art = _stati_articolo(articolo_ids)
+    # righe chiuse (tutto consegnato): ultimo DDT che ha evaso il codice (Mauri, 09/12/2026)
+    chiusi = [o for o in ordini if any(float(r.quantita_evasa or 0) >= float(r.quantita or 0) > 0 for r in o.righe)]
+    try:
+        ultimi_ddt = _ultimi_ddt(chiusi)
+    except Exception:                      # il LIVE non deve mai cadere per questo dettaglio
+        db.session.rollback()
+        ultimi_ddt = {}
     gruppi = {}
     for o in ordini:
         g = gruppi.setdefault(o.cliente_id, {'cliente_id': o.cliente_id,
@@ -2316,7 +2352,9 @@ def api_live():
                           'quantita_evasa': float(r.quantita_evasa or 0),
                           'saldo_da_produrre': saldo, 'pct': pct, 'ha_foto': r.articolo_id in con_foto,
                           'lavorazione': lavorazioni.get(r.articolo_id, 'SALDATURA'),
-                          'stato_articolo': stati_art.get(r.articolo_id)})
+                          'stato_articolo': stati_art.get(r.articolo_id),
+                          'ultimo_ddt': ultimi_ddt.get((o.id, codice.strip().upper()))
+                          if float(r.quantita_evasa or 0) >= ordinata > 0 else None})
         # data dell'ordine: da quel giorno si contano i pezzi prodotti in MasterWork per i suoi codici
         data_ordine = o.data_documento or (o.creato_il.date() if o.creato_il else None)
         g['ordini'].append({'id': o.id, 'numero_ordine': o.numero_ordine, 'rif_cliente': o.rif_cliente,

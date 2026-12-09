@@ -255,6 +255,10 @@ class TestTripleWatch(unittest.TestCase):
         ddt2 = DDT_617.replace('617 /DDT', '640 /DDT').replace('AS_001693 TELAIO FRANGIZOLLE FCH n. 3,000\n', '')
         self._carica(pdf(ddt2), 'ddt2.pdf')                            # secondo DDT: si somma
         self.assertEqual(self._evase(), [3.0, 4.0])
+        # LIVE, ultimi ordini chiusi: ultimo DDT che ha evaso la riga chiusa (Mauri, 09/12/2026)
+        righe = {r['codice']: r for g in self.c.get('/conto-lavoro/api/live').json for o in g['ordini'] for r in o['righe']}
+        self.assertEqual(righe['AS_001693']['ultimo_ddt']['numero'], '617')
+        self.assertIsNone(righe['AS_001695']['ultimo_ddt'])              # 4 su 5: non chiusa
         did = next(d['id'] for d in self.c.get('/conto-lavoro/api/triple-watch/quadro').json['ddt_tutti'] if d['numero'] == '640')
         self.c.delete(f'/conto-lavoro/api/triple-watch/documenti/{did}')  # eliminato: torna indietro
         self.assertEqual(self._evase(), [3.0, 2.0])
