@@ -18,6 +18,7 @@
   .intestazione-cliente{display:flex;align-items:center;gap:10px;background:#0f2237;border-radius:8px 8px 0 0;
     padding:10px 14px;font-weight:800;font-size:14px;border-bottom:2px solid var(--accent)}
   .colonne-cliente{display:flex;gap:12px;align-items:flex-start}
+  .btn-mov-chiuso{background:#6c3fc5;color:#fff;border:0;border-radius:6px;padding:5px 9px;font-size:11px;font-weight:800;cursor:pointer;white-space:nowrap}
   tr.in-produzione td{background:rgba(26,158,92,.16)!important;border-top:2px solid #1fd17a;border-bottom:2px solid #1fd17a}
   tr.in-produzione td:first-child{border-left:6px solid #1fd17a;animation:inprod 1.6s ease-in-out infinite}
   @keyframes inprod{50%{border-left-color:#0b5c35}}
@@ -645,14 +646,17 @@ function sezioneChiusi(chiusi){
     const visibili = righe.slice(0, MAX_CHIUSI_PER_CLIENTE);
     return `<div class="gruppo-cliente">
       <div class="intestazione-cliente">👥 ${esc(g.cliente)} <span style="font-weight:600;font-size:11px;color:var(--text-dim)">${righe.length} chius${righe.length === 1 ? 'o' : 'i'}${righe.length > visibili.length ? ` · mostrati gli ultimi ${visibili.length}` : ''}</span></div>
-      <table class="tab-chiusi"><thead><tr><th style="width:26%">Codice</th><th>Cod. interno</th><th>Ordine</th><th>Data ordine</th><th>Lavorazione</th><th>Ordinata</th><th>Evasa consegnata</th><th></th></tr></thead>
+      <table class="tab-chiusi"><thead><tr><th style="width:26%">Codice</th><th>Cod. interno</th><th>Ordine</th><th>Data ordine</th><th>Lavorazione</th><th>Ordinata</th><th>Evasa consegnata</th><th>Ultimo DDT</th><th></th><th></th></tr></thead>
       <tbody>${visibili.map(x => `<tr>
         <td style="text-align:left"><div class="codice">${esc(x.codice)}</div><div class="descr">${esc(x.descrizione)}</div></td>
         <td>${codiciInterni[x.codice] ? `<span class="cod-interno">${esc(codiciInterni[x.codice])}</span>` : '<span class="cod-interno manca">—</span>'}</td>
         <td>${esc(x.o.numero_ordine)}${x.o.rif_cliente ? `<div class="descr">${esc(x.o.rif_cliente)}</div>` : ''}</td>
         <td>${x.o.data ? esc(x.o.data.split('-').reverse().join('/')) : '—'}</td>
         <td>${x.tipo === 'STELLE' ? '⭐ Stelle' : '🔧 Saldatura'}</td>
-        <td>${x.r.quantita}</td><td>${x.r.quantita_evasa}</td><td><span class="chiuso-ok">✅ CHIUSO</span></td>
+        <td>${x.r.quantita}</td><td>${x.r.quantita_evasa}</td>
+        <td>${x.r.ultimo_ddt ? `<b>${esc(x.r.ultimo_ddt.numero)}${x.r.ultimo_ddt.anno ? '/' + x.r.ultimo_ddt.anno : ''}</b><div class="descr">${x.r.ultimo_ddt.data ? esc(x.r.ultimo_ddt.data.split('-').reverse().join('/')) : ''}</div>` : '<span class="descr">—</span>'}</td>
+        <td><span class="chiuso-ok">✅ CHIUSO</span></td>
+        <td><button class="btn-mov-chiuso" onclick="apriMovimenti(${righeLive.push({...x.r, g: x.g, codice: x.codice, descrizione: x.descrizione}) - 1})" title="Movimenti di carico e scarico">📦 Movimenti</button></td>
       </tr>`).join('')}</tbody></table></div>`;
   }).join('');
   return `<div class="sezione-lavorazione chiusi">✅ ULTIMI ORDINI CHIUSI <small>tutto consegnato — tolti dai codici in alto</small></div>${blocchi}`;
