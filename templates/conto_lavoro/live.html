@@ -18,6 +18,11 @@
   .intestazione-cliente{display:flex;align-items:center;gap:10px;background:#0f2237;border-radius:8px 8px 0 0;
     padding:10px 14px;font-weight:800;font-size:14px;border-bottom:2px solid var(--accent)}
   .colonne-cliente{display:flex;gap:12px;align-items:flex-start}
+  .fase-reale{flex-basis:100%;font-size:12px;color:#9fb8d0;margin-top:4px;padding-top:4px;border-top:1px dashed #1e3a55}
+  .fase-reale b{color:#fff;font-size:14px} .fase-reale small{margin-left:6px;color:#7f97ad}
+  .fase-reale .delta{margin-left:6px;font-weight:900;padding:1px 6px;border-radius:4px}
+  .fase-reale.lento .delta{background:#5a1010;color:#ff9a9a} .fase-reale.veloce .delta{background:#0f3d26;color:#5be39a}
+  .fase-reale.ok .delta{background:#1e3a55;color:#cfe3f7} .fase-reale.vuoto{font-style:italic}
   tr.in-produzione td{background:rgba(26,158,92,.16)!important;border-top:2px solid #1fd17a;border-bottom:2px solid #1fd17a}
   tr.in-produzione td:first-child{border-left:6px solid #1fd17a;animation:inprod 1.6s ease-in-out infinite}
   @keyframes inprod{50%{border-left-color:#0b5c35}}
@@ -102,7 +107,7 @@
   .popup-anomalie-tempi{display:flex;flex-direction:column;gap:6px}
   .popup-anomalie-tempi .popup-sezione{font-size:14px}
   .popup-tempi-titolo{font-size:12px;text-transform:uppercase;color:#4d9fd6;font-weight:800;letter-spacing:.4px}
-  .fase-riga{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#0f2237;border-radius:8px;padding:8px 10px}
+  .fase-riga{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;background:#0f2237;border-radius:8px;padding:8px 10px}
   .fase-nome{font-size:12px;color:#eaf4ff;font-weight:700}
   .fase-desc{font-size:10px;color:#9fb8d0}
   .fase-min{font-size:20px;font-weight:900;color:#7fd3ff;text-align:right;line-height:1.15}
@@ -412,13 +417,22 @@ const fmtMin = m => (Math.round(m * 100) / 100).toLocaleString('it-IT');
 const MIN_GIORNO = 480;
 const fmtPzGg = m => m > 0 ? (Math.round(MIN_GIORNO / m * 10) / 10).toLocaleString('it-IT') : '—';
 const fmtOre = m => { const h = Math.floor(m / 60), mm = Math.round(m % 60); return h ? `${h} h ${String(mm).padStart(2,'0')}'` : `${mm}'`; };
+// Tempo REALE medio (MasterWork) sotto lo standard, con il delta: rosso se più lento, verde se più veloce
+function rigaReale(standard, reale, nota, disponibile){
+  if(reale == null) return `<div class="fase-reale vuoto">Reale: ${disponibile === false ? 'MasterWork non risponde' : 'nessuna produzione registrata'}</div>`;
+  const delta = standard > 0 ? Math.round((reale - standard) / standard * 100) : null;
+  const classe = delta == null ? '' : (delta > 5 ? 'lento' : (delta < -5 ? 'veloce' : 'ok'));
+  return `<div class="fase-reale ${classe}">Reale medio: <b>${fmtMin(reale)}</b> min/pz
+      ${delta != null ? `<span class="delta">${delta > 0 ? '▲ +' : (delta < 0 ? '▼ ' : '= ')}${delta}%</span>` : ''}
+      ${nota ? `<small>${esc(nota)}</small>` : ''}</div>`;
+}
 async function caricaTempi(r){
   const box = document.getElementById('popup-tempi');
   let d;
   try{ d = await (await fetch('/api/masterwork/tempi-standard/' + encodeURIComponent(r.codice))).json(); }
   catch(e){ d = {ok:false, error:'Errore di rete'}; }
   if(!document.getElementById('popup-tempi') || box !== document.getElementById('popup-tempi')) return;
-  const titolo = '<div class="popup-tempi-titolo">⏱ Tempi standard per fase</div>';
+  const titolo = '<div class="popup-tempi-titolo">⏱ Tempi per fase — standard e reale medio MasterWork</div>';
   if(!d.ok){ box.innerHTML = titolo + `<div class="popup-rif">⚠️ ${esc(d.error || 'Non disponibili')}</div>`; return; }
   if(!d.fasi.length){ box.innerHTML = titolo + '<div class="popup-rif">Nessun tempo standard in MasterWork per questo codice.</div>'; return; }
   const piuCodici = new Set(d.fasi.map(f => f.codice_interno)).size > 1;
@@ -428,10 +442,13 @@ async function caricaTempi(r){
       <div><div class="fase-nome">${esc(f.fase)}${piuCodici ? ` <span class="fase-desc">(${esc(f.codice_interno)})</span>` : ''}</div>
         ${f.descrizione_fase && f.descrizione_fase !== f.fase ? `<div class="fase-desc">${esc(f.descrizione_fase)}</div>` : ''}</div>
       <div class="fase-min">${fmtMin(f.minuti)} <small>min/pz</small><span class="pzgg">${fmtPzGg(f.minuti)} <small>pz/gg</small></span></div>
+      ${rigaReale(f.minuti, f.minuti_reali, f.n_lavori ? `${f.n_lavori} lavor${f.n_lavori === 1 ? 'o' : 'i'} · ${fmtQ(f.pezzi_reali)} pz` : '', d.reale_disponibile)}
     </div>`).join('') + `
     <div class="fase-riga fase-totale">
       <div class="fase-nome">TOTALE per pezzo</div>
       <div class="fase-min">${fmtMin(d.totale_minuti)} <small>min/pz</small><span class="pzgg">${fmtPzGg(d.totale_minuti)} <small>pz/gg</small></span></div>
+      ${d.totale_reale != null ? rigaReale(d.totale_standard_con_reale, d.totale_reale,
+          d.reale_parziale ? 'solo le fasi con produzioni' : '', true) : ''}
     </div>
     ${saldo > 0 ? `<div class="fase-riga fase-totale">
       <div class="fase-nome">Per il saldo<div class="fase-desc">${saldo} pz da produrre</div></div>
