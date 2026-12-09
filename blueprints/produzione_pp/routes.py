@@ -1309,8 +1309,53 @@ def api_masterwork_tempi_standard(codice):
             fasi.append({'codice_interno': a.get('codice_interno'), 'fase': a.get('fase') or '',
                          'descrizione_fase': a.get('descrizione_fase') or '', 'minuti': round(minuti, 2)})
     fasi.sort(key=lambda f: (f['codice_interno'] or '', f['fase']))
+    # TEMPO MEDIO REALE dalle produzioni di MasterWork, accanto allo standard (Mauri, 09/12/2026):
+    # minuti lavorati / pezzi fatti dei lavori COMPLETATI di quel codice interno e fase.
+    reali = _tempi_reali_mw(url_mw)
+    for f in fasi:
+        x = reali.get(((f['codice_interno'] or '').strip().upper(), (f['fase'] or '').strip().upper()))
+        f['minuti_reali'] = round(x['minuti'] / x['pezzi'], 2) if x and x['pezzi'] > 0 else None
+        f['n_lavori'] = x['n'] if x else 0
+        f['pezzi_reali'] = x['pezzi'] if x else 0
+    con_reale = [f for f in fasi if f['minuti_reali'] is not None]
     return jsonify(ok=True, codice_interno=', '.join(interni), fasi=fasi,
-                   totale_minuti=round(sum(f['minuti'] for f in fasi), 2))
+                   totale_minuti=round(sum(f['minuti'] for f in fasi), 2),
+                   totale_reale=round(sum(f['minuti_reali'] for f in con_reale), 2) if con_reale else None,
+                   totale_standard_con_reale=round(sum(f['minuti'] for f in con_reale), 2),
+                   reale_parziale=bool(con_reale) and len(con_reale) < len(fasi),
+                   reale_disponibile=reali is not _REALI_VUOTO)
+
+
+_TEMPI_REALI_MW_CACHE = {'t': 0, 'dati': None}
+_REALI_VUOTO = {}
+
+
+def _tempi_reali_mw(url_mw):
+    """{(CODICE_INTERNO, FASE): {"minuti", "pezzi", "n"}} dai lavori COMPLETATI di MasterWork
+    (/api/analytics/lavori, gli ultimi 5000), in cache 10 minuti. _REALI_VUOTO se MasterWork non risponde."""
+    import time
+    if time.time() - _TEMPI_REALI_MW_CACHE['t'] > 600 or _TEMPI_REALI_MW_CACHE['dati'] is None:
+        try:
+            r = requests.get(f'{url_mw}/api/analytics/lavori', timeout=20)
+            lavori = r.json() if r.ok else None
+        except (requests.exceptions.RequestException, ValueError):
+            lavori = None
+        if isinstance(lavori, list):
+            somme = {}
+            for l in lavori:
+                try:
+                    minuti, pezzi = float(l.get('durata_minuti') or 0), float(l.get('pezzi_fatti') or 0)
+                except (TypeError, ValueError):
+                    continue
+                if minuti <= 0 or pezzi <= 0:
+                    continue
+                k = ((l.get('codice_interno') or '').strip().upper(), (l.get('fase') or '').strip().upper())
+                x = somme.setdefault(k, {'minuti': 0.0, 'pezzi': 0.0, 'n': 0})
+                x['minuti'] += minuti; x['pezzi'] += pezzi; x['n'] += 1
+            _TEMPI_REALI_MW_CACHE.update(t=time.time(), dati=somme)
+        elif _TEMPI_REALI_MW_CACHE['dati'] is None:
+            return _REALI_VUOTO
+    return _TEMPI_REALI_MW_CACHE['dati']
 
 
 _ANOMALIE_MW_CACHE = {'t': 0, 'dati': None}

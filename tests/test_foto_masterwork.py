@@ -55,12 +55,22 @@ class TestFotoMasterWork(unittest.TestCase):
                     {'codice_interno': 'FZ240', 'fase': '10 TAGLIO', 'descrizione_fase': 'Taglio', 'tempo_stimato': 3},
                     {'codice_interno': 'ALTRO', 'fase': '10', 'tempo_stimato': 9}]
                 return m
+            if url.endswith('/api/analytics/lavori'):            # produzioni reali (Mauri, 09/12/2026)
+                m = mock.Mock(ok=True)
+                m.json.return_value = [
+                    {'codice_interno': 'FZ240', 'fase': '20 SALDATURA', 'durata_minuti': 100, 'pezzi_fatti': 6},
+                    {'codice_interno': 'fz240', 'fase': '20 saldatura', 'durata_minuti': 50, 'pezzi_fatti': 4},
+                    {'codice_interno': 'FZ240', 'fase': '20 SALDATURA', 'durata_minuti': 30, 'pezzi_fatti': 0}]
+                return m
             return self._risposta(url, params, timeout)
         pp._TEMPI_MW_CACHE.update(t=0, dati=None)
+        pp._TEMPI_REALI_MW_CACHE.update(t=0, dati=None)
         with mock.patch.object(pp.requests, 'get', side_effect=finto):
             r = self.app.test_client().get('/api/masterwork/tempi-standard/AS_001693')
         self.assertEqual([f['fase'] for f in r.json['fasi']], ['10 TAGLIO', '20 SALDATURA'])
         self.assertEqual(r.json['totale_minuti'], 15.5)
+        self.assertEqual([(f['minuti_reali'], f['n_lavori']) for f in r.json['fasi']], [(None, 0), (15.0, 2)])
+        self.assertEqual((r.json['totale_reale'], r.json['totale_standard_con_reale'], r.json['reale_parziale']), (15.0, 12.5, True))
         # piu' codici in una volta, per il totale ore/gg uomo del cliente nel LIVE (Mauri, 05/12/2026)
         with mock.patch.object(pp.requests, 'get', side_effect=finto):
             r = self.app.test_client().post('/api/masterwork/tempi-standard', json={'codici': ['AS_001693', 'NIENTE']})
