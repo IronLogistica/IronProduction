@@ -281,6 +281,9 @@ COOKIE_TOTEM = 'ip_postazione_live'
 _TOTEM_GET = ('/conto-lavoro/live', '/conto-lavoro/api/live', '/conto-lavoro/api/anomalie-risolte',
               '/conto-lavoro/api/anomalie-angelo', '/conto-lavoro/etichetta/', '/api/masterwork/foto/', '/api/masterwork/tempi-standard/', '/conto-lavoro/api/disegni/',
               '/api/masterwork/in-produzione',
+              # LIVE CARPENTERIA (10/12/2026): stessa postazione, stessi permessi di sola lettura
+              '/carpenteria/live', '/api/carpenteria/', '/api/foto_articolo/', '/api/totem/documenti/',
+              '/schede_trattamenti/', '/scheda-materiale-stampa',
               '/favicon.ico', '/static/')
 _TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie', '/api/masterwork/anomalie-tempi',
                '/api/masterwork/prodotto-ultima-fase', '/api/masterwork/tempi-standard',
