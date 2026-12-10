@@ -260,7 +260,13 @@ class TestTripleWatch(unittest.TestCase):
         self.assertEqual(righe['AS_001693']['ultimo_ddt']['numero'], '617')
         self.assertIsNone(righe['AS_001695']['ultimo_ddt'])              # 4 su 5: non chiusa
         did = next(d['id'] for d in self.c.get('/conto-lavoro/api/triple-watch/quadro').json['ddt_tutti'] if d['numero'] == '640')
-        self.c.delete(f'/conto-lavoro/api/triple-watch/documenti/{did}')  # eliminato: torna indietro
+        # eliminare: prima l'anteprima di cosa si ripristina, poi serve il PIN di Angelo (Mauri, 10/12/2026)
+        imp = self.c.get(f'/conto-lavoro/api/triple-watch/documenti/{did}/impatto').json
+        self.assertEqual([(r['codice'], r['evasa_prima'], r['evasa_dopo']) for r in imp['righe']], [('AS_001695', 4.0, 2.0)])
+        self.assertEqual(self._evase(), [3.0, 4.0])                    # l'anteprima non cambia niente
+        self.assertEqual(self.c.delete(f'/conto-lavoro/api/triple-watch/documenti/{did}', json={'pin': '0000'}).status_code, 403)
+        r = self.c.delete(f'/conto-lavoro/api/triple-watch/documenti/{did}', json={'pin': '1357'}).json
+        self.assertEqual(len(r['ripristinate']), 1)                     # eliminato: torna indietro
         self.assertEqual(self._evase(), [3.0, 2.0])
 
     def test_ordine_a_mano_poi_pdf(self):

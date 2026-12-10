@@ -1843,20 +1843,87 @@ def api_tw_documento(did):
                    'testo_grezzo': d.testo_grezzo})
 
 
+# ── ELIMINARE un DDT di vendita (o una fattura) caricato per errore o da rifare (Mauri, 10/12/2026) ──
+# Solo Angelo (PIN). Eliminando un DDT si ripristina tutto quello che muoveva: la quantita' evasa
+# (consegnata) delle righe degli ordini che evadeva, e quindi "pronti da consegnare", ordini chiusi
+# che tornano aperti, LIVE e Triple Watch. Le fatture che lo richiamano restano e il Triple Watch le
+# segnala. Per un DDT modificato: eliminarlo e ricaricare il PDF corretto.
+def _ordini_del_ddt(d):
+    """{ordine_id: ClOrdine} evasi (anche in parte) da un DDT: dai riferimenti ORDINE e dalle righe."""
+    if d.tipo != 'DDT':
+        return {}
+    trovati = {}
+    ordini_doc = [o for r in d.riferimenti if r.tipo_rif == 'ORDINE'
+                  for o in (_ordini_per_numero(r.numero_rif, d.data_documento, d.cliente_id) or
+                            _ordini_per_numero(r.numero_rif, d.data_documento))]
+    for o in ordini_doc:
+        trovati[o.id] = o
+    for r in d.righe:
+        o = _ordine_della_riga_ddt(r.numero_ordine_rif, d.data_documento, d.cliente_id, ordini_doc)
+        if o:
+            trovati[o.id] = o
+    return trovati
+
+
+def _impatto_ddt(d):
+    """Cosa cambia eliminando il DDT: righe d'ordine con evasa prima/dopo, ordini che si riaprono, fatture."""
+    ordini = _ordini_del_ddt(d)
+    prima = {r.id: (o, r, float(r.quantita_evasa or 0)) for o in ordini.values() for r in o.righe}
+    sp = db.session.begin_nested()
+    try:
+        db.session.delete(d)
+        db.session.flush()
+        _ricalcola_evasa_da_ddt(set(ordini))
+        db.session.flush()
+        dopo = {rid: float(db.session.get(ClOrdineRiga, rid).quantita_evasa or 0) for rid in prima}
+    finally:
+        sp.rollback()
+    db.session.expire_all()
+    righe = []
+    for rid, (o, r, ev) in prima.items():
+        if abs(ev - dopo[rid]) > _EPS:
+            q = float(r.quantita or 0)
+            righe.append({'ordine': o.numero_ordine, 'codice': r.articolo.codice if r.articolo else '',
+                          'ordinata': q, 'evasa_prima': ev, 'evasa_dopo': dopo[rid],
+                          'si_riapre': ev + _EPS >= q > dopo[rid] + _EPS})
+    righe.sort(key=lambda x: (x['ordine'], x['codice']))
+    fatture = []
+    if d.tipo == 'DDT':
+        cifre = _cifre(d.numero)
+        for f in ClTwDocumento.query.filter_by(tipo='FATTURA').all():
+            if any(r.tipo_rif == 'DDT' and _cifre(r.numero_rif) == cifre for r in f.riferimenti):
+                fatture.append(f.numero)
+    return {'documento': _doc_tw_dict(d), 'righe': righe, 'fatture': fatture}
+
+
+@cl_bp.get('/api/triple-watch/documenti/<int:did>/impatto')
+def api_tw_impatto_documento(did):
+    errore = _schema_tw_mancante()
+    if errore:
+        return errore
+    d = db.session.get(ClTwDocumento, did) or abort(404)
+    return jsonify(ok=True, **_impatto_ddt(d))
+
+
 @cl_bp.delete('/api/triple-watch/documenti/<int:did>')
 def api_tw_elimina_documento(did):
     errore = _schema_tw_mancante()
     if errore:
         return errore
+    pin = (request.get_json(silent=True) or {}).get('pin')
+    if not (angelo_attivo() or _pin_elimina_ok(pin)):
+        return jsonify(ok=False, error='PIN di Angelo errato: documento non eliminato.'), 403
     d = db.session.get(ClTwDocumento, did) or abort(404)
-    toccati = {o.id for r in d.riferimenti if r.tipo_rif == 'ORDINE'
-               for o in _ordini_per_numero(r.numero_rif, d.data_documento)} if d.tipo == 'DDT' else set()
-    _audit('TRIPLE_WATCH_DOC_ELIMINATO', 'cl_tw_documento', d.id, prima=_doc_tw_dict(d))
+    impatto = _impatto_ddt(d)
+    d = db.session.get(ClTwDocumento, did)
+    toccati = set(_ordini_del_ddt(d))
+    _audit('TRIPLE_WATCH_DOC_ELIMINATO', 'cl_tw_documento', d.id,
+           prima={**_doc_tw_dict(d), 'ripristino': impatto['righe']})
     db.session.delete(d)
     db.session.flush()
     _ricalcola_evasa_da_ddt(toccati)
     db.session.commit()
-    return jsonify(ok=True)
+    return jsonify(ok=True, ripristinate=impatto['righe'], fatture=impatto['fatture'])
 
 
 # ── Ordine inserito A MANO (Mauri, 28/11/2026): quando non si fa in tempo a
