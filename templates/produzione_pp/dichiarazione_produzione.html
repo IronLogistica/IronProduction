@@ -211,6 +211,11 @@
     </div>
     <div style="font-size:11px;color:var(--text-dim);text-transform:uppercase;font-weight:700;margin:10px 0 6px">📤 Scarica da magazzino (correggi se serve)</div>
     <div id="ant-componenti" style="max-height:260px;overflow-y:auto"></div>
+    <div style="display:flex;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap">
+      <label for="ant-data-carico" style="font-size:12px;font-weight:700">📅 Data di carico</label>
+      <input type="date" id="ant-data-carico" style="padding:6px 8px;border-radius:6px;border:1px solid var(--border);background:var(--dark3);color:var(--text)">
+      <span style="font-size:11px;color:var(--text-dim)">cambiala se stai caricando oggi una produzione fatta in un giorno precedente: carico, scarico e dichiarazione prendono questa data</span>
+    </div>
     <button class="btn btn-primary" style="margin-top:14px" onclick="confermaAnteprima()">✅ Conferma e registra</button>
     <span id="ant-esito" style="font-size:12px;margin-left:8px"></span>
 
@@ -585,6 +590,10 @@ async function dichiaraInline(g, c, idInput){
   };
 
   _applicaAnteprima(anteprima);
+  // data di carico: oggi di default, modificabile all'indietro (Mauri, 10/12/2026)
+  const oggiLocale = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const campoData = document.getElementById('ant-data-carico');
+  campoData.max = oggiLocale; campoData.value = oggiLocale;
   openModal('modal-anteprima');
 }
 
@@ -762,7 +771,8 @@ async function confermaAnteprima(){
     if(codice && qta > 0) consumi[codice] = (consumi[codice] || 0) + qta;
   });
 
-  const payload = { ..._anteprimaCorrente, tempo_minuti: 0, consumi };
+  const dataCarico = document.getElementById('ant-data-carico').value;
+  const payload = { ..._anteprimaCorrente, tempo_minuti: 0, consumi, data_carico: dataCarico || null };
   try{
     const r = await fetch('/api/dichiarazione-produzione', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(payload)});
     const d = await r.json();
