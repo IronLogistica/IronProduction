@@ -5541,6 +5541,25 @@ def _solo_reintegri_dichiarabili(righe):
     return tenute
 
 
+@pp_bp.get('/api/dichiarazione-produzione/ultime')
+def api_dichiarazione_ultime():
+    """ULTIME DICHIARAZIONI di produzione di tutti i centri TRANNE la Saldatura, per il Totem
+    Alessandro (Mauri, 10/12/2026): a video vedono cosa hanno dichiarato e segnalano a voce quelle
+    inserite per errore. Solo lettura. ?limite=N (default 40, max 200)."""
+    limite = min(max(request.args.get('limite', 40, type=int), 1), 200)
+    eventi = (EventoConsuntivoPP.query.filter(~db.func.lower(EventoConsuntivoPP.fase).contains('saldatur'))
+              .order_by(EventoConsuntivoPP.ricevuto_il.desc(), EventoConsuntivoPP.id.desc()).limit(limite).all())
+    op_codici = {e.op_code for e in eventi}
+    articoli = {o.codice: o.codice_articolo for o in
+                OrdineProduzione.query.filter(OrdineProduzione.codice.in_(op_codici)).all()} if op_codici else {}
+    return jsonify([{'id': e.id, 'quando': e.timestamp_evento.isoformat() if e.timestamp_evento else '',
+                     'registrata_il': e.ricevuto_il.isoformat() if e.ricevuto_il else '',
+                     'centro': e.fase, 'operatore': e.operatore or '', 'op_code': e.op_code,
+                     'codice': e.componente or articoli.get(e.op_code) or '',
+                     'prodotto_finito': not e.componente, 'buoni': e.pezzi_buoni or 0, 'scarto': e.pezzi_scarto or 0,
+                     'approvata': bool(e.approvato_direzione)} for e in eventi])
+
+
 @pp_bp.get('/api/dichiarazione-produzione/<int:cid>/op-aperti')
 def api_dichiarazione_op_aperti(cid):
     """
@@ -5938,10 +5957,18 @@ def api_dichiarazione_crea():
         if blocco:
             return jsonify(blocco), 409
 
+    ts, errore_data = _data_di_carico(d.get('data_carico'))
+    if errore_data:
+        return jsonify(ok=False, error=errore_data), 400
     event_id = str(uuid.uuid4())
-    avviso_magazzino = _registra_evento_consuntivo(o, centro.nome, datetime.utcnow(), good, scrap, tempo, event_id,
-                                                     componente=componente, consumi_override=consumi_override,
-                                                     approvato_direzione=True, operatore=operatore_badge)
+    from flask import g as _richiesta
+    _richiesta.data_movimenti = ts if ts.date() != datetime.utcnow().date() else None
+    try:
+        avviso_magazzino = _registra_evento_consuntivo(o, centro.nome, ts, good, scrap, tempo, event_id,
+                                                         componente=componente, consumi_override=consumi_override,
+                                                         approvato_direzione=True, operatore=operatore_badge)
+    finally:
+        _richiesta.data_movimenti = None
 
     # Se questa dichiarazione era autorizzata da un 8D approvato, lo consuma:
     # non autorizza più nessuna dichiarazione futura, un'eccedenza successiva
@@ -5960,6 +5987,30 @@ def api_dichiarazione_crea():
     # deve saperlo SUBITO invece che scoprirlo da una giacenza sbagliata
     # settimane dopo: 'avviso' non blocca nulla, è solo visibile.
     return jsonify(ok=True, event_id=event_id, ordine=_ordine(o), avviso_magazzino=avviso_magazzino)
+
+
+GIORNI_MAX_DATA_CARICO = 60
+
+
+def _data_di_carico(valore):
+    """DATA DI CARICO della dichiarazione (Mauri, 10/12/2026): 'YYYY-MM-DD' scelta nella maschera di
+    conferma, per caricare oggi una produzione fatta giorni fa. Vuota o oggi = adesso. Non nel futuro
+    e non oltre GIORNI_MAX_DATA_CARICO giorni fa. Ritorna (datetime UTC, errore)."""
+    adesso = datetime.utcnow()
+    valore = str(valore or '').strip()
+    if not valore:
+        return adesso, None
+    try:
+        giorno = datetime.strptime(valore[:10], '%Y-%m-%d').date()
+    except ValueError:
+        return adesso, 'Data di carico non valida.'
+    if giorno > adesso.date():
+        return adesso, 'La data di carico non può essere nel futuro.'
+    if (adesso.date() - giorno).days > GIORNI_MAX_DATA_CARICO:
+        return adesso, f'La data di carico non può essere più vecchia di {GIORNI_MAX_DATA_CARICO} giorni.'
+    if giorno == adesso.date():
+        return adesso, None
+    return datetime.combine(giorno, adesso.time()), None
 
 
 def _verifica_wip_fase_precedente(o, centro, componente, good, scrap):

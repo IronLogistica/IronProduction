@@ -152,6 +152,18 @@
       <div id="libera-esito" style="font-size:12px;margin-top:10px"></div>
     </div>
   </div>
+
+  <!-- ULTIME DICHIARAZIONI di tutti i centri tranne la Saldatura (Mauri, 10/12/2026): se una è sbagliata
+       la segnalano a voce ad Angelo, che la corregge dall'Area Capo -->
+  <div class="mon-section" style="margin-top:14px">
+    <div style="padding:14px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <div style="font-weight:800;font-size:16px">🕑 Ultime dichiarazioni <span style="font-size:12px;color:var(--text-dim);font-weight:600">— tutti i centri tranne Saldatura</span></div>
+        <span style="font-size:12px;color:#ffd000;font-weight:700">Una è sbagliata? Dillo ad Angelo</span>
+      </div>
+      <div id="ultime-dich">Caricamento...</div>
+    </div>
+  </div>
 </div>
 
 <!-- ══════════════════════ PANNELLO 2 — DOCUMENTAZIONE ARTICOLO ══════════════════════ -->
@@ -424,6 +436,25 @@ function openModal(id){ document.getElementById(id).classList.add('open'); }
 let _centroCorrente = null;
 let _anteprimaCorrente = null;
 
+async function caricaUltimeDichiarazioni(){
+  const box = document.getElementById('ultime-dich');
+  let righe;
+  try{ righe = await (await fetch('/api/dichiarazione-produzione/ultime?limite=40')).json(); }catch(e){ righe = null; }
+  if(!Array.isArray(righe)){ box.innerHTML = '<span style="color:#c0392b">Non disponibili.</span>'; return; }
+  if(!righe.length){ box.innerHTML = '<span style="color:var(--text-dim)">Nessuna dichiarazione.</span>'; return; }
+  const e = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const data = iso => iso ? new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : iso + 'Z')
+    .toLocaleString('it-IT', {timeZone:'Europe/Rome', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'}) : '—';
+  box.innerHTML = `<table class="mon-table" style="width:100%;font-size:14px"><thead><tr><th>Quando</th><th>Centro</th><th>Chi</th><th>Codice</th><th>OP</th><th>Buoni</th><th>Scarto</th></tr></thead>
+    <tbody>${righe.map(r => `<tr>
+      <td style="white-space:nowrap">${e(data(r.quando))}${r.quando.slice(0, 10) !== r.registrata_il.slice(0, 10) ? `<div style="font-size:10px;color:var(--text-dim)">inserita ${e(data(r.registrata_il))}</div>` : ''}</td>
+      <td>${e(r.centro)}</td><td style="font-weight:700">${r.operatore ? '👷 ' + e(r.operatore) : '—'}</td>
+      <td class="codice" style="font-weight:800">${e(r.codice)}${r.prodotto_finito ? ' <span style="font-size:10px;color:var(--text-dim)">(finito)</span>' : ''}</td>
+      <td class="codice">${e(r.op_code)}</td>
+      <td style="font-weight:800;color:#1a9e5c">${r.buoni}</td><td style="font-weight:800;color:${r.scarto ? '#c0392b' : 'var(--text-dim)'}">${r.scarto || ''}</td>
+    </tr>`).join('')}</tbody></table>`;
+}
+
 async function caricaCentri(){
   const r = await fetch('/api/dichiarazione-produzione/centri');
   const centri = await r.json();
@@ -431,6 +462,7 @@ async function caricaCentri(){
   sel.innerHTML = '<option value="">Seleziona un centro di costo...</option>' +
     centri.map(c => `<option value="${c.id}">${c.nome}</option>`).join('');
   caricaReintegroScarti();
+  caricaUltimeDichiarazioni();
 }
 
 async function caricaReintegroScarti(){
@@ -569,7 +601,7 @@ async function confermaLibera(){
     document.getElementById('libera-anteprima').style.display = 'none';
     document.getElementById('libera-codice').value = '';
     document.getElementById('libera-quantita').value = '';
-    caricaReintegroScarti();
+    caricaReintegroScarti(); caricaUltimeDichiarazioni();
   }catch(e){ esito.style.color = '#c0392b'; esito.textContent = '❌ Errore di rete.'; }
 }
 
@@ -1064,7 +1096,7 @@ async function confermaAnteprima(){
     }
     closeModal('modal-anteprima');
     caricaOpAperti();
-    caricaReintegroScarti();
+    caricaReintegroScarti(); caricaUltimeDichiarazioni();
   }catch(e){
     esito.style.color='#f07070'; esito.textContent = '❌ Errore di rete.';
   }

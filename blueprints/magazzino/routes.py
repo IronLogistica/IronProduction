@@ -1375,9 +1375,14 @@ def _registra_movimento_giacenza(codice, delta, tipo, riferimento='', note='', c
     g.quantita = (g.quantita or 0) + delta
     g.aggiornato_il = datetime.utcnow()
     valore = round(costo_unitario * abs(delta), 4) if costo_unitario is not None else None
+    # DATA DI CARICO scelta da chi dichiara (Mauri, 10/12/2026): una saldatura fatta 3 giorni fa e
+    # caricata oggi deve risultare con la sua data, altrimenti cercando il carico non si ritrova.
+    from flask import g as _richiesta, has_app_context
+    data_mov = getattr(_richiesta, 'data_movimenti', None) if has_app_context() else None
     db.session.add(MovimentoGiacenzaWood(codice=codice, tipo=tipo, quantita=delta,
                                           costo_unitario=costo_unitario, valore=valore,
-                                          riferimento=riferimento, note=note))
+                                          riferimento=riferimento, note=note,
+                                          creato_il=data_mov or datetime.utcnow()))
 
 
 ORDINATO_CLIENTE_WMS_TTL_SECONDI = 600  # non richiamare WMS per lo stesso codice più spesso di così
