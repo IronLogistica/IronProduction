@@ -40,6 +40,13 @@
   .tag-in-prod{display:inline-block;margin-top:4px;padding:3px 8px;border-radius:6px;background:#0f5132;color:#d4ffe7;border:1px solid #1fd17a;font-size:11px;font-weight:700}
   .tag-in-prod b{color:#fff}
   .vuoto{color:var(--text-dim);font-style:italic;padding:20px;text-align:center}
+  .chip-fase{display:inline-block;background:#132a42;border:1px solid #1e3a55;border-radius:6px;padding:3px 7px;font-size:11px;color:#cfe3f7;white-space:nowrap}
+  .chip-fase b{color:#7fd3ff} .chip-fase .n{font-weight:900;color:#e0a800;margin-left:3px}
+  .chip-fase.fatta{border-color:#1a9e5c;background:#0f3d26} .chip-fase.fatta .n{color:#5be39a}
+  .chip-fase.ora{border-color:#1fd17a;box-shadow:0 0 0 2px #1fd17a55}
+  .form-tratt label{display:flex;align-items:center;gap:8px;margin:6px 0;font-weight:700;font-size:13px}
+  .form-tratt input[type=text],.form-tratt select{width:100%;padding:7px 9px;border-radius:6px;border:1px solid #1e3a55;background:#0a1623;color:#eaf4ff;font-size:13px}
+  .form-tratt input[type=checkbox]{width:20px;height:20px}
   /* popup */
   #popup{position:fixed;inset:0;background:rgba(2,8,18,.88);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
   #popup.aperto{display:flex}
@@ -84,7 +91,31 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 {% endif %}
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MIN_GIORNO = 480;
-let righe = [], filtro = '', codiciInterni = {}, inProduzione = [], minutiPezzo = {}, fotoPrima = {}, giri = 0;
+let ops = [], righe = [], filtro = '', codiciInterni = {}, inProduzione = [], minutiPezzo = {}, fotoPrima = {}, fasiMW = {}, giri = 0;
+// UNA RIGA PER CODICE (Angelo, 10/12/2026): gli OP dello stesso codice si sommano; le fasi MasterWork divise nella riga
+function raggruppa(lista){
+  const mappa = new Map();
+  lista.forEach(o => {
+    if(!mappa.has(o.codice)) mappa.set(o.codice, {codice: o.codice, descrizione: o.descrizione, ultima_fase: o.ultima_fase, ha_foto: o.ha_foto,
+      priorita: o.priorita, ordini: [], pianificati: 0, buoni: 0, scarto: 0, saldo: 0, data_prevista: '', dal: ''});
+    const g = mappa.get(o.codice);
+    g.ordini.push(o);
+    g.priorita = Math.min(g.priorita, o.priorita);
+    g.pianificati += o.pianificati; g.buoni += o.buoni; g.scarto += o.scarto; g.saldo += o.saldo;
+    if(o.saldo > 0 && o.data_prevista && (!g.data_prevista || o.data_prevista < g.data_prevista)) g.data_prevista = o.data_prevista;
+    if(o.saldo > 0 && o.rilascio && (!g.dal || o.rilascio < g.dal)) g.dal = o.rilascio;
+  });
+  return [...mappa.values()].map(g => ({...g, pct: g.pianificati ? Math.round(Math.min(100, g.buoni / g.pianificati * 100)) : 0,
+    commesse: [...new Set(g.ordini.map(o => o.commessa).filter(Boolean))], clienti: [...new Set(g.ordini.map(o => o.cliente).filter(Boolean))]}))
+    .sort((a, b) => a.priorita - b.priorita);
+}
+async function caricaFasi(){
+  const richiesta = {};
+  righe.forEach(g => { richiesta[g.codice] = g.dal || (g.ordini.map(o => o.rilascio).filter(Boolean).sort()[0] || ''); });
+  const d = await postJson('/api/masterwork/fasi-prodotto', {codici: richiesta});
+  if(d && d.ok) fasiMW = d.fasi || {}; else fasiErrore = true;
+}
+let fasiErrore = false;
 
 async function postJson(url, corpo){
   try{ const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(corpo)}); return await r.json(); }
@@ -108,13 +139,14 @@ const dataIt = iso => iso ? iso.split('-').reverse().join('/') : '—';
 
 async function carica(){
   giri++;
-  try{ righe = await (await fetch('/api/carpenteria/live')).json(); }catch(e){ return; }
-  if(!Array.isArray(righe)) return;
-  await caricaDatiMW([...new Set(righe.map(r => r.codice))]);
+  try{ ops = await (await fetch('/api/carpenteria/live')).json(); }catch(e){ return; }
+  if(!Array.isArray(ops)) return;
+  righe = raggruppa(ops);
+  await Promise.all([caricaDatiMW(righe.map(r => r.codice)), caricaFasi()]);
   await caricaFoto();
   disegna();
   document.getElementById('sottotitolo').textContent =
-    `${righe.length} ordini aperti per priorità · aggiornato alle ${new Date().toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})} · tocca un codice per i dettagli`;
+    `${righe.length} codici · ${ops.length} ordini aperti, per priorità · aggiornato alle ${new Date().toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})} · tocca un codice per i dettagli`;
 }
 async function caricaFoto(){
   const servono = [...new Set(righe.filter(r => r.ha_foto && !(r.codice in fotoPrima)).map(r => r.codice))];
@@ -137,7 +169,7 @@ function disegna(){
   tot.innerHTML = `⏱ Da produrre: <b>${fmt(min / 60)} h uomo</b> · <b>${fmt(min / MIN_GIORNO)} gg uomo</b>${senza ? ` <small>· ${senza} senza tempi</small>` : ''}`;
   const oggi = new Date().toISOString().slice(0, 10);
   document.getElementById('contenuto').innerHTML = lista.length ? `<table><thead><tr>
-      <th>Prio.</th><th style="text-align:left">Codice</th><th>Commessa / cliente</th><th>OP</th><th>Ultima fase</th>
+      <th>Prio.</th><th style="text-align:left">Codice</th><th style="text-align:left">Fasi MasterWork (pezzi fatti)</th><th>Commesse</th><th>Ultima fase</th>
       <th>Pianificati</th><th>Fatti</th><th>Saldo</th><th>Avanzamento</th><th>Consegna</th></tr></thead><tbody>
     ${lista.map(r => { const inCorso = lavoriInCorso(r); const i = righe.indexOf(r); return `<tr class="riga ${inCorso.length ? 'in-produzione' : ''}" onclick="apriPopup(${i})">
       <td><span class="prio ${r.priorita <= 1 ? 'p1' : ''}">${esc(r.priorita)}</span></td>
@@ -146,8 +178,9 @@ function disegna(){
         ${codiciInterni[r.codice] && String(codiciInterni[r.codice]).toUpperCase() !== r.codice.toUpperCase()
           ? `<div class="descr" style="color:#7fd3ff;font-weight:700">MasterWork: ${esc(codiciInterni[r.codice])}</div>` : ''}
         ${inCorso.map(l => `<div class="tag-in-prod">🟢 IN PRODUZIONE · <b>${esc(l.operaio)}</b>${l.descrizione || l.fase ? ' · ' + esc(l.descrizione || l.fase) : ''}${l.dalle ? ' · dalle ' + esc(l.dalle) : ''}${durata(l.minuti) ? ` (${durata(l.minuti)})` : ''}</div>`).join('')}</div></div></td>
-      <td><b>${esc(r.commessa) || '—'}</b><div class="descr">${esc(r.cliente)}</div></td>
-      <td class="descr">${esc(r.op)}</td>
+      <td style="text-align:left">${chipFasi(r)}</td>
+      <td>${r.ordini.length > 1 ? `<b>${r.ordini.length} ordini</b>` : ''}<div class="${r.ordini.length > 1 ? 'descr' : ''}" style="${r.ordini.length > 1 ? '' : 'font-weight:800'}">${esc(r.commesse.join(' · ')) || '—'}</div>
+        <div class="descr">${esc(r.clienti.join(' · '))}</div></td>
       <td>${r.ultima_fase ? `<span class="fase">${esc(r.ultima_fase)}</span>` : '<span class="descr">ciclo mancante</span>'}</td>
       <td>${r.pianificati}</td><td>${r.buoni}${r.scarto ? `<div class="descr" style="color:#ff8a8a">scarto ${r.scarto}</div>` : ''}</td>
       <td><span class="saldo ${r.saldo ? '' : 'zero'}">${r.saldo}</span></td>
@@ -156,6 +189,17 @@ function disegna(){
     </tbody></table>` : '<div class="vuoto">Nessun ordine di produzione aperto.</div>';
 }
 
+function chipFasi(r){
+  const fasi = fasiMW[r.codice];
+  if(!fasi) return `<span class="descr">${fasiErrore ? 'MasterWork non risponde' : '…'}</span>`;
+  if(!fasi.length) return '<span class="descr">nessuna fase in MasterWork</span>';
+  const inCorso = new Set(lavoriInCorso(r).map(l => (l.fase || '').toUpperCase()));
+  return `<div style="display:flex;gap:6px;flex-wrap:wrap">${fasi.map(f => {
+    const fatto = f.pezzi >= r.pianificati && r.pianificati > 0;
+    const ora = inCorso.has((f.fase || '').toUpperCase());
+    return `<span class="chip-fase ${fatto ? 'fatta' : ''} ${ora ? 'ora' : ''}" title="${esc(f.descrizione)} · ${fmt(f.minuti)} min/pz">
+      <b>${esc(f.fase)}</b> ${esc(f.descrizione)} <span class="n">${f.pezzi}/${r.pianificati}</span></span>`; }).join('')}</div>`;
+}
 function rigaReale(standard, reale, nota){
   if(reale == null) return '<div class="fase-reale"><i>Reale: nessuna produzione registrata</i></div>';
   const d = standard > 0 ? Math.round((reale - standard) / standard * 100) : null;
@@ -168,10 +212,15 @@ async function apriPopup(i){
   const box = document.getElementById('popup-box');
   box.innerHTML = `<div class="popup-testa"><div><div class="popup-codice">${esc(r.codice)}</div>
       <div class="descr" style="font-size:14px">${esc(r.descrizione)}</div>
-      <div class="descr">${esc(r.op)} · commessa <b>${esc(r.commessa) || '—'}</b> ${esc(r.cliente)} · ultima fase <b>${esc(r.ultima_fase || '—')}</b> · consegna ${dataIt(r.data_prevista)}</div></div>
-      <div style="display:flex;gap:8px">
+      <div class="descr">ultima fase <b>${esc(r.ultima_fase || '—')}</b> · consegna ${dataIt(r.data_prevista)}</div></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end">
         <button class="btn btn-etichetta" onclick="stampaEtichetta(${i})">🏷️ Etichetta</button>
+        <button class="btn" style="background:#b7791f" onclick="apriTrattamento(${i})">🎨 Etichetta trattamenti esterni</button>
         <button class="btn btn-chiudi" onclick="chiudiPopup()">✕ Chiudi</button></div></div>
+    <div id="pp-trattamento"></div>
+    <table class="mini" style="margin-bottom:12px"><thead><tr><th style="text-align:left">Ordine di produzione</th><th>Commessa</th><th>Cliente</th><th>Prio.</th><th>Pianificati</th><th>Fatti</th><th>Saldo</th><th>Consegna</th></tr></thead>
+      <tbody>${r.ordini.map(o => `<tr><td style="text-align:left">${esc(o.op)}</td><td><b>${esc(o.commessa) || '—'}</b></td><td>${esc(o.cliente)}</td><td>${o.priorita}</td>
+        <td>${o.pianificati}</td><td>${o.buoni}</td><td><b style="color:#e0a800">${o.saldo}</b></td><td>${dataIt(o.data_prevista)}</td></tr>`).join('')}</tbody></table>
     <div class="numeri"><div class="numero"><div>Pianificati</div><b>${r.pianificati}</b></div><div class="numero"><div>Fatti</div><b style="color:#5be39a">${r.buoni}</b></div>
       <div class="numero"><div>Scarto</div><b style="color:#ff8a8a">${r.scarto}</b></div><div class="numero"><div>Saldo</div><b style="color:#e0a800">${r.saldo}</b></div></div>
     <div class="popup-griglia">
@@ -188,15 +237,19 @@ async function apriPopup(i){
     const el = document.getElementById('pp-tempi'); if(!el) return;
     if(!d.ok){ el.innerHTML = `<div class="descr">⚠️ ${esc(d.error || 'Non disponibili')}</div>`; return; }
     if(!d.fasi.length){ el.innerHTML = '<div class="descr">Nessun tempo in MasterWork per questo codice.</div>'; return; }
-    el.innerHTML = d.fasi.map(f => `<div class="fase-riga"><div><div class="fase-nome">${esc(f.fase)}</div><div class="fase-desc">${esc(f.descrizione_fase || '')}</div></div>
-        <div class="fase-min">${fmt(f.minuti)} <small>min/pz</small></div>${rigaReale(f.minuti, f.minuti_reali, f.n_lavori ? f.n_lavori + ' lavori' : '')}</div>`).join('') +
+    const pezziFase = {}; (fasiMW[r.codice] || []).forEach(x => { pezziFase[(x.interno + '|' + x.fase).toUpperCase()] = x.pezzi; });
+    el.innerHTML = d.fasi.map(f => { const fatti = pezziFase[(f.codice_interno + '|' + f.fase).toUpperCase()];
+      return `<div class="fase-riga"><div><div class="fase-nome">${esc(f.fase)}</div><div class="fase-desc">${esc(f.descrizione_fase || '')}</div>
+        ${fatti != null ? `<div class="fase-desc">fatti <b style="color:#fff">${fatti}</b> su ${r.pianificati}</div>` : ''}</div>
+        <div class="fase-min">${fmt(f.minuti)} <small>min/pz</small></div>${rigaReale(f.minuti, f.minuti_reali, f.n_lavori ? f.n_lavori + ' lavori' : '')}</div>`; }).join('') +
       `<div class="fase-riga" style="border:1px solid #1e6fa5"><div class="fase-nome">TOTALE per pezzo</div><div class="fase-min">${fmt(d.totale_minuti)} <small>min/pz</small></div>
         ${d.totale_reale != null ? rigaReale(d.totale_standard_con_reale, d.totale_reale, d.reale_parziale ? 'solo fasi con produzioni' : '') : ''}</div>
       ${r.saldo ? `<div class="descr" style="margin-top:6px">Per il saldo di ${r.saldo} pz: <b style="color:#fff">${fmt(d.totale_minuti * r.saldo / 60)} h uomo</b></div>` : ''}`;
   }).catch(() => { const el = document.getElementById('pp-tempi'); if(el) el.textContent = '⚠️ MasterWork non risponde'; });
   // dettaglio dall'OP
   let d;
-  try{ d = await (await fetch('/api/carpenteria/op/' + encodeURIComponent(r.op))).json(); }catch(e){ d = null; }
+  try{ d = await (await fetch('/api/carpenteria/op/' + encodeURIComponent(r.ordini[0].op))).json(); }catch(e){ d = null; }
+  if(d && d.ok){ d.distinta.forEach(c => { c.per_saldo = Math.round(c.per_pezzo * r.saldo * 1000) / 1000; }); SCHEDE_CORRENTI = d.schede; }
   if(!document.getElementById('pp-ciclo')) return;
   if(!d || !d.ok){ ['pp-ciclo', 'pp-foto', 'pp-doc', 'pp-schede', 'pp-distinta'].forEach(id => document.getElementById(id).textContent = '⚠️ Non disponibile'); return; }
   document.getElementById('pp-ciclo').innerHTML = d.ciclo.length ? d.ciclo.map(f => `<div class="fase-riga"><div class="fase-nome">${f.sequenza}. ${esc(f.centro)}</div>
@@ -215,6 +268,45 @@ async function apriPopup(i){
       ${d.distinta.map(c => `<tr><td style="text-align:left"><b>${esc(c.codice)}</b></td><td>${fmt(c.per_pezzo, 3)}</td><td>${fmt(c.per_saldo, 3)}</td>
         <td class="${c.giacenza + 1e-9 < c.per_saldo ? 'manca' : ''}">${fmt(c.giacenza, 3)}</td></tr>`).join('')}</tbody></table>`
     : '<div class="descr">Nessun componente.</div>';
+}
+// ETICHETTA TRATTAMENTI ESTERNI (Angelo, 10/12/2026): come la Scheda Trattamento del Totem Alessandro.
+// Si sceglie qui il trattamento; se la commessa (o il codice) ne ha già una, si parte da quella.
+let SCHEDE_CORRENTI = [];
+function apriTrattamento(i){
+  const r = righe[i];
+  const box = document.getElementById('pp-trattamento');
+  const commessa = r.commesse[0] || '';
+  const base = SCHEDE_CORRENTI.find(s => commessa && s.commessa === commessa) || SCHEDE_CORRENTI[0] || null;
+  const tipo = (base && base.tipo || '').toUpperCase();
+  const zinc = /ZINC/.test(tipo), vern = /VERNIC/.test(tipo), caldo = !/FREDDO/.test(tipo);
+  box.innerHTML = `<div class="box form-tratt" style="margin-bottom:12px;border:1px solid #b7791f">
+    <h3 style="color:#f0b45a">🎨 Etichetta trattamenti esterni — ${esc(r.codice)}${base ? ` <span class="descr">(proposta dall'ultima scheda ${esc(base.numero)})</span>` : ''}</h3>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+      <div><div class="descr">Fornitore</div><select id="tr-forn">${['TGT', 'NUOVA PLASTIC METAL'].map(f => `<option${base && base.fornitore === f ? ' selected' : ''}>${f}</option>`).join('')}
+        ${base && !['TGT', 'NUOVA PLASTIC METAL'].includes(base.fornitore) ? `<option selected>${esc(base.fornitore)}</option>` : ''}</select></div>
+      <div><div class="descr">Commessa</div><select id="tr-comm">${(r.commesse.length ? r.commesse : ['']).map(c => `<option>${esc(c)}</option>`).join('')}</select></div>
+      <div><label><input type="checkbox" id="tr-zinc" ${zinc ? 'checked' : ''}> 🧪 Zincatura</label>
+        <select id="tr-zinc-tipo"><option value="CALDO" ${caldo ? 'selected' : ''}>A Caldo</option><option value="FREDDO" ${!caldo ? 'selected' : ''}>A Freddo</option></select>
+        <label><input type="checkbox" id="tr-vern" ${vern ? 'checked' : ''}> 🎨 Verniciatura</label>
+        <input type="text" id="tr-colore" placeholder="Colore, es. RAL 9010" value="${esc(base && base.colore || '')}"></div>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;margin-top:10px">
+      <button class="btn" style="background:#b7791f" onclick="stampaTrattamento(${i})">🖨️ Genera e stampa</button>
+      <span id="tr-esito" class="descr"></span></div></div>`;
+  box.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+}
+async function stampaTrattamento(i){
+  const r = righe[i];
+  const esito = document.getElementById('tr-esito');
+  const corpo = {codice_articolo: r.codice, fornitore: document.getElementById('tr-forn').value,
+    commessa: document.getElementById('tr-comm').value, zincatura: document.getElementById('tr-zinc').checked,
+    zincatura_tipo: document.getElementById('tr-zinc-tipo').value, verniciatura: document.getElementById('tr-vern').checked,
+    colore: document.getElementById('tr-colore').value.trim()};
+  if(!corpo.zincatura && !corpo.verniciatura){ esito.textContent = '⚠️ Scegli zincatura e/o verniciatura.'; return; }
+  const d = await postJson('/api/schede_trattamenti', corpo);
+  if(!d || !d.ok){ esito.textContent = '❌ ' + ((d && d.error) || 'Errore di rete'); return; }
+  esito.textContent = '✅ Scheda creata, apro la stampa…';
+  window.open('/schede_trattamenti/' + d.id + '/stampa', '_blank');
 }
 function stampaEtichetta(i){
   const r = righe[i];
