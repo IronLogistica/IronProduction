@@ -143,7 +143,8 @@ function disegna(){
       <td><span class="prio ${r.priorita <= 1 ? 'p1' : ''}">${esc(r.priorita)}</span></td>
       <td><div class="codice-cella">${fotoPrima[r.codice] ? `<img class="miniatura" src="/api/foto_articolo/file/${fotoPrima[r.codice]}" loading="lazy">` : '<div class="miniatura-vuota">📦</div>'}
         <div><div class="codice">${esc(r.codice)}</div><div class="descr">${esc(r.descrizione)}</div>
-        ${codiciInterni[r.codice] ? `<div class="descr" style="color:#7fd3ff;font-weight:700">MW ${esc(codiciInterni[r.codice])}</div>` : ''}
+        ${codiciInterni[r.codice] && String(codiciInterni[r.codice]).toUpperCase() !== r.codice.toUpperCase()
+          ? `<div class="descr" style="color:#7fd3ff;font-weight:700">MasterWork: ${esc(codiciInterni[r.codice])}</div>` : ''}
         ${inCorso.map(l => `<div class="tag-in-prod">🟢 IN PRODUZIONE · <b>${esc(l.operaio)}</b>${l.descrizione || l.fase ? ' · ' + esc(l.descrizione || l.fase) : ''}${l.dalle ? ' · dalle ' + esc(l.dalle) : ''}${durata(l.minuti) ? ` (${durata(l.minuti)})` : ''}</div>`).join('')}</div></div></td>
       <td><b>${esc(r.commessa) || '—'}</b><div class="descr">${esc(r.cliente)}</div></td>
       <td class="descr">${esc(r.op)}</td>
