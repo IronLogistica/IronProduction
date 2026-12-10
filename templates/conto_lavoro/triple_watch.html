@@ -254,12 +254,14 @@ function disegnaDdt(q){
   document.getElementById('tw-conteggi').innerHTML = `${lista.length} DDT · ${lista.filter(d => !d.fatture.length).length} da fatturare`;
   document.getElementById('tw-orfani').innerHTML = '';
   document.getElementById('tw-quadro').innerHTML = lista.length ? `<div class="mon-section" style="padding:10px 14px;overflow-x:auto">
-    <table class="mon-table" style="width:100%"><thead><tr><th>DDT</th><th>Data</th><th>Cliente</th><th>Ordine richiamato</th><th>Pezzi</th><th>Righe</th><th>Fatturato</th></tr></thead>
+    <table class="mon-table" style="width:100%"><thead><tr><th>DDT</th><th>Data</th><th>Cliente</th><th>Ordine richiamato</th><th>Pezzi</th><th>Righe</th><th>Fatturato</th><th></th></tr></thead>
     <tbody>${lista.map(d => `<tr>
       <td>${docHtml({...d, fatturato: d.fatture.length > 0}, 'DDT')}</td><td>${esc(d.data)}</td><td>${esc(d.cliente)}</td>
       <td>${d.ordini_rif.map(n => `${esc(n)} ${d.ordini.some(o => o.startsWith(n)) ? '✅' : '<span title="ordine non presente nel programma">❔</span>'}`).join('<br>') || '—'}</td>
       <td><b>${d.pezzi}</b></td><td>${righeHtml(d.righe)}</td>
       <td>${d.fatture.length ? d.fatture.map(n => '🧾 ' + esc(n)).join('<br>') : '<span class="tw-esito DA_FATTURARE">🟡 da fatturare</span>'}</td>
+      <td><button class="btn btn-ghost" style="color:#ff8a8a;font-size:11px;padding:4px 8px;white-space:nowrap"
+                  onclick="eliminaDocumento(${d.id})" title="Elimina il DDT e ripristina ordini ed evasione">🗑️ Elimina</button></td>
     </tr>`).join('')}</tbody></table></div>` : '<div class="mon-section" style="padding:16px;color:var(--text-dim)">Nessun DDT di vendita caricato.</div>';
 }
 function disegnaFatture(q){
@@ -323,6 +325,53 @@ function disegna(){
   </div>` : '';
 }
 
+// ELIMINA un DDT (o una fattura) caricato per errore o da rifare — solo Angelo con PIN (Mauri, 10/12/2026).
+// Prima mostra cosa si ripristina: evasa delle righe d'ordine, ordini che si riaprono, fatture che lo richiamano.
+async function eliminaDocumento(id){
+  const d = await (await fetch(`/conto-lavoro/api/triple-watch/documenti/${id}/impatto`)).json().catch(() => null);
+  if(!d || !d.ok){ showToast('❌ ' + ((d && d.error) || 'Errore di rete'), true); return; }
+  const x = d.documento;
+  const fmt = n => Math.round(n * 1000) / 1000;
+  const o = document.createElement('div');
+  o.id = 'elimina-doc';
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(2,8,18,.85);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px';
+  o.onclick = e => { if(e.target === o) o.remove(); };
+  o.innerHTML = `<div style="background:#0a1623;border:2px solid #c0392b;border-radius:12px;padding:18px;width:min(720px,96vw);max-height:90vh;overflow:auto">
+    <div style="font-size:18px;font-weight:900">🗑️ Elimina ${x.tipo === 'DDT' ? 'DDT di vendita' : 'fattura'} ${esc(x.numero)} del ${esc(x.data)}</div>
+    <div style="font-size:12px;color:#9fb8d0;margin:4px 0 12px">${esc(x.cliente)} · ${esc(x.filename || '')}</div>
+    ${x.tipo === 'DDT' ? (d.righe.length ? `<div style="font-weight:800;margin-bottom:6px">Si ripristina:</div>
+      <table class="mon-table" style="width:100%"><thead><tr><th>Ordine</th><th>Codice</th><th>Ordinata</th><th>Consegnata ora</th><th>Dopo</th><th></th></tr></thead>
+      <tbody>${d.righe.map(r => `<tr><td>${esc(r.ordine)}</td><td><b>${esc(r.codice)}</b></td><td>${fmt(r.ordinata)}</td>
+        <td>${fmt(r.evasa_prima)}</td><td><b style="color:#ffd000">${fmt(r.evasa_dopo)}</b></td>
+        <td>${r.si_riapre ? '<span style="color:#ff9f43;font-weight:800">↩ torna aperto</span>' : ''}</td></tr>`).join('')}</tbody></table>`
+      : '<div style="color:#9fb8d0">Questo DDT non evadeva righe di ordini presenti nel programma.</div>') : ''}
+    ${d.fatture.length ? `<div style="margin-top:10px;padding:8px 10px;border-radius:8px;background:#3d2a00;color:#ffd27a;font-size:13px">
+      ⚠️ È richiamato dalla fattura ${d.fatture.map(esc).join(', ')}: la fattura resta e il Triple Watch la segnalerà finché non ricarichi il DDT corretto.</div>` : ''}
+    <div style="font-size:12px;color:#9fb8d0;margin-top:10px">Se il DDT è cambiato: eliminalo e ricarica il PDF corretto.</div>
+    <label style="display:block;margin-top:12px;font-weight:800">PIN di Angelo *</label>
+    <input id="elimina-pin" type="password" inputmode="numeric" autocomplete="off" class="modal-input" style="width:160px">
+    <div id="elimina-err" style="color:#ff8a8a;font-weight:700;margin-top:6px;min-height:18px"></div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+      <button class="btn btn-ghost" onclick="document.getElementById('elimina-doc').remove()">Annulla</button>
+      <button class="btn" id="elimina-ok" style="background:#c0392b;color:#fff">🗑️ Elimina e ripristina</button></div></div>`;
+  document.body.appendChild(o);
+  const pin = document.getElementById('elimina-pin');
+  setTimeout(() => pin.focus(), 50);
+  const vai = async () => {
+    const err = document.getElementById('elimina-err');
+    if(!pin.value.trim()){ err.textContent = 'Inserisci il PIN di Angelo.'; return; }
+    let r;
+    try{ r = await (await fetch('/conto-lavoro/api/triple-watch/documenti/' + id, {method: 'DELETE',
+            headers: {'Content-Type': 'application/json'}, body: JSON.stringify({pin: pin.value.trim()})})).json(); }
+    catch(e){ err.textContent = 'Errore di rete'; return; }
+    if(!r.ok){ err.textContent = r.error || 'Non eliminato'; pin.select(); return; }
+    o.remove();
+    showToast(`🗑️ ${x.tipo === 'DDT' ? 'DDT' : 'Fattura'} ${x.numero} eliminato${r.ripristinate && r.ripristinate.length ? ` — ripristinate ${r.ripristinate.length} righe d'ordine` : ''}`);
+    caricaQuadro();
+  };
+  document.getElementById('elimina-ok').onclick = vai;
+  pin.addEventListener('keydown', e => { if(e.key === 'Enter') vai(); if(e.key === 'Escape') o.remove(); });
+}
 async function apriDoc(id){
   const d = await (await fetch('/conto-lavoro/api/triple-watch/documenti/' + id)).json().catch(() => null);
   if(!d || !d.ok) return;
@@ -336,11 +385,7 @@ async function apriDoc(id){
         || '<tr><td colspan="4" style="color:var(--text-dim)">Nessuna riga articolo letta.</td></tr>'}</tbody></table>
     <details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px">Testo letto dal PDF</summary>
       <pre style="white-space:pre-wrap;font-size:11px;max-height:300px;overflow:auto">${esc(x.testo_grezzo)}</pre></details>`;
-  document.getElementById('doc-elimina').onclick = async () => {
-    if(!confirm('Eliminare questo documento dal Triple Watch?')) return;
-    const r = await (await fetch('/conto-lavoro/api/triple-watch/documenti/' + id, {method: 'DELETE'})).json();
-    if(r.ok){ closeModal('modalDoc'); showToast('🗑️ Documento eliminato'); caricaQuadro(); }
-  };
+  document.getElementById('doc-elimina').onclick = () => { closeModal('modalDoc'); eliminaDocumento(id); };
   openModal('modalDoc');
 }
 
