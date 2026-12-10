@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIVE Carpenteria</title>
+<!-- LIVE CARPENTERIA (Mauri e Angelo, 10/12/2026): come il LIVE Conto lavoro, ma per i nostri prodotti.
+     Lista unica per priorità, ogni OP con l'ultima fase del suo ciclo. Solo lettura. -->
+<style>
+  :root{ --bg:#07101f; --accent:#1e6fa5; --text-dim:#6b8aaa; }
+  *{box-sizing:border-box}
+  body{margin:0;padding:16px;font-family:'Segoe UI',Arial,sans-serif;background:var(--bg);color:#eaf4ff}
+  h1{font-size:18px;margin:0 0 4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .sottotitolo{font-size:12px;color:var(--text-dim);margin-bottom:12px}
+  .vai-cl{font-size:12px;background:#1e6fa5;color:#fff;border-radius:6px;padding:5px 10px;text-decoration:none;font-weight:700}
+  .barra{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+  .chip{background:#0f2237;border:1px solid #1e3a55;color:#cfe3f7;border-radius:16px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer}
+  .chip.attivo{background:#1e6fa5;border-color:#1e6fa5;color:#fff}
+  .uomo-totale{margin-left:auto;font-size:13px;font-weight:600;color:#7fd3ff;background:#0a1a2c;border:1px solid #1e6fa5;border-radius:8px;padding:4px 10px}
+  .uomo-totale b{color:#fff;font-size:15px} .uomo-totale small{color:#9fb8d0;font-weight:400}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:#0a1623;border-radius:8px;overflow:hidden}
+  th{background:#0f2237;color:#4d9fd6;padding:8px;text-transform:uppercase;font-size:10px;text-align:center}
+  td{padding:7px 8px;border-bottom:1px solid rgba(30,111,165,.15);text-align:center;vertical-align:middle}
+  tr.riga{cursor:pointer} tr.riga:hover td{background:#0f2237}
+  .codice-cella{display:flex;align-items:center;gap:10px;text-align:left}
+  .miniatura{width:60px;height:60px;border-radius:4px;object-fit:cover;background:#132a42;flex:none}
+  .miniatura-vuota{width:60px;height:60px;border-radius:4px;background:#132a42;flex:none;display:flex;align-items:center;justify-content:center;color:#3d6b8f;font-size:18px}
+  .codice{font-weight:800;color:#fff;font-size:14px} .descr{font-size:11px;color:#9fb8d0}
+  .prio{display:inline-block;min-width:28px;padding:3px 6px;border-radius:6px;background:#132a42;font-weight:900}
+  .prio.p1{background:#5a1010;color:#ffb3b3}
+  .fase{display:inline-block;padding:3px 8px;border-radius:6px;background:#1e3a55;font-weight:800;font-size:12px}
+  .saldo{display:inline-block;min-width:34px;padding:3px 8px;border-radius:6px;border:1px solid #e0a80080;color:#e0a800;font-weight:900}
+  .saldo.zero{color:#1a9e5c;border-color:#1a9e5c80}
+  .barra-av{width:110px;height:8px;background:#132a42;border-radius:4px;overflow:hidden;margin:0 auto}
+  .barra-av div{height:100%;background:#1e88d0}
+  .consegna.ritardo{color:#ff8a8a;font-weight:800}
+  tr.in-produzione td{background:rgba(26,158,92,.16)!important;border-top:2px solid #1fd17a;border-bottom:2px solid #1fd17a}
+  tr.in-produzione td:first-child{border-left:6px solid #1fd17a;animation:inprod 1.6s ease-in-out infinite}
+  @keyframes inprod{50%{border-left-color:#0b5c35}}
+  .tag-in-prod{display:inline-block;margin-top:4px;padding:3px 8px;border-radius:6px;background:#0f5132;color:#d4ffe7;border:1px solid #1fd17a;font-size:11px;font-weight:700}
+  .tag-in-prod b{color:#fff}
+  .vuoto{color:var(--text-dim);font-style:italic;padding:20px;text-align:center}
+  /* popup */
+  #popup{position:fixed;inset:0;background:rgba(2,8,18,.88);display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+  #popup.aperto{display:flex}
+  .popup-box{background:#0a1623;border:2px solid #1e6fa5;border-radius:12px;padding:18px;width:min(1400px,97vw);max-height:94vh;overflow:auto}
+  .popup-testa{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+  .popup-codice{font-size:26px;font-weight:900}
+  .popup-griglia{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:14px}
+  .box{background:#0f2237;border-radius:10px;padding:12px}
+  .box h3{margin:0 0 8px;font-size:12px;text-transform:uppercase;color:#4d9fd6}
+  .fase-riga{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px;background:#0a1623;border-radius:8px;padding:8px 10px;margin-bottom:6px}
+  .fase-nome{font-weight:800} .fase-desc{font-size:11px;color:#9fb8d0}
+  .fase-min{font-weight:900;font-size:18px;color:#7fd3ff} .fase-min small{font-size:10px;color:#9fb8d0}
+  .fase-reale{flex-basis:100%;font-size:12px;color:#9fb8d0;border-top:1px dashed #1e3a55;padding-top:4px}
+  .fase-reale b{color:#fff}
+  .delta{margin-left:6px;font-weight:900;padding:1px 6px;border-radius:4px}
+  .lento .delta{background:#5a1010;color:#ff9a9a} .veloce .delta{background:#0f3d26;color:#5be39a} .ok .delta{background:#1e3a55;color:#cfe3f7}
+  .numeri{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .numero{background:#0f2237;border-radius:8px;padding:8px;text-align:center}
+  .numero div{font-size:10px;color:#9fb8d0;text-transform:uppercase} .numero b{font-size:22px}
+  .foto-grande{width:100%;max-height:340px;object-fit:contain;background:#fff;border-radius:8px}
+  .lista a,.lista button{display:block;width:100%;text-align:left;margin-bottom:6px;background:#0a1623;color:#eaf4ff;border:1px solid #1e3a55;
+    border-radius:6px;padding:7px 10px;font-size:13px;text-decoration:none;cursor:pointer}
+  .btn{border:0;border-radius:8px;padding:10px 14px;font-weight:800;font-size:14px;cursor:pointer;color:#fff}
+  .btn-etichetta{background:#1f8f55} .btn-chiudi{background:#33475e}
+  .mini{width:100%;font-size:12px} .mini th{font-size:9px} .mini td{padding:5px}
+  .manca{color:#ff8a8a;font-weight:800}
+</style>
+</head>
+<body>
+<h1>🔴 LIVE Carpenteria <a class="vai-cl" href="/conto-lavoro/live{{ '' if postazione else '?capo=1' }}">↔ LIVE Conto lavoro</a></h1>
+<div class="sottotitolo" id="sottotitolo">Ordini di Produzione aperti per priorità · aggiornamento ogni 20 secondi · tocca un codice per i dettagli</div>
+{% if postazione %}<a href="/conto-lavoro/live/sblocca" title="Sblocca (PIN di Angelo)" style="position:fixed;right:10px;bottom:8px;font-size:14px;opacity:.35;text-decoration:none">🔒</a>{% endif %}
+<div class="barra"><div id="filtri"></div><span id="totale-uomo" class="uomo-totale" style="display:none"></span></div>
+<div id="contenuto"><div class="vuoto">Caricamento…</div></div>
+<div id="popup" onclick="if(event.target===this) chiudiPopup()"><div class="popup-box" id="popup-box"></div></div>
+
+<script>
+{% if postazione %}
+history.pushState(null, '', location.href);
+window.addEventListener('popstate', () => history.pushState(null, '', location.href));
+document.addEventListener('contextmenu', e => e.preventDefault());
+{% endif %}
+const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MIN_GIORNO = 480;
+let righe = [], filtro = '', codiciInterni = {}, inProduzione = [], minutiPezzo = {}, fotoPrima = {}, giri = 0;
+
+async function postJson(url, corpo){
+  try{ const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(corpo)}); return await r.json(); }
+  catch(e){ return null; }
+}
+async function caricaDatiMW(codici){
+  const mancanti = codici.filter(c => !(c in codiciInterni));
+  if(mancanti.length){ const d = await postJson('/api/masterwork/codici-interni', {codici: mancanti}); if(d && typeof d === 'object') Object.assign(codiciInterni, d); }
+  if(giri % 30 === 1) minutiPezzo = {};
+  const senzaTempi = codici.filter(c => !(c in minutiPezzo));
+  if(senzaTempi.length){ const d = await postJson('/api/masterwork/tempi-standard', {codici: senzaTempi}); if(d && d.ok) Object.assign(minutiPezzo, d.minuti || {}); }
+  try{ const d = await (await fetch('/api/masterwork/in-produzione')).json(); if(d && d.ok) inProduzione = d.lavori || []; }catch(e){}
+}
+function lavoriInCorso(r){
+  const chiavi = new Set([r.codice.toUpperCase(), ...String(codiciInterni[r.codice] || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean)]);
+  return inProduzione.filter(l => chiavi.has(l.codice));
+}
+const durata = m => m == null ? '' : (m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m} min`);
+const fmt = (n, d = 1) => (Math.round(n * 10 ** d) / 10 ** d).toLocaleString('it-IT');
+const dataIt = iso => iso ? iso.split('-').reverse().join('/') : '—';
+
+async function carica(){
+  giri++;
+  try{ righe = await (await fetch('/api/carpenteria/live')).json(); }catch(e){ return; }
+  if(!Array.isArray(righe)) return;
+  await caricaDatiMW([...new Set(righe.map(r => r.codice))]);
+  await caricaFoto();
+  disegna();
+  document.getElementById('sottotitolo').textContent =
+    `${righe.length} ordini aperti per priorità · aggiornato alle ${new Date().toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})} · tocca un codice per i dettagli`;
+}
+async function caricaFoto(){
+  const servono = [...new Set(righe.filter(r => r.ha_foto && !(r.codice in fotoPrima)).map(r => r.codice))];
+  await Promise.all(servono.map(async c => {
+    try{ const l = await (await fetch('/api/foto_articolo/' + encodeURIComponent(c))).json(); fotoPrima[c] = l.length ? l[0].id : null; }
+    catch(e){ fotoPrima[c] = null; }
+  }));
+}
+function disegna(){
+  const fasi = [...new Set(righe.map(r => r.ultima_fase || '—'))].sort();
+  document.getElementById('filtri').innerHTML = ['', ...fasi].map(f => `<button class="chip ${filtro === f ? 'attivo' : ''}"
+      onclick="filtro=${esc(JSON.stringify(f))};disegna()">${f ? '⚙️ ' + esc(f) : 'Tutte le fasi'} (${f ? righe.filter(r => (r.ultima_fase || '—') === f).length : righe.length})</button>`).join(' ');
+  const lista = righe.filter(r => !filtro || (r.ultima_fase || '—') === filtro)
+    .map((r, k) => ({r, k, su: lavoriInCorso(r).length ? 0 : 1})).sort((a, b) => a.su - b.su || a.k - b.k).map(x => x.r);
+  // ore e giorni uomo del saldo (tempo standard MasterWork × pezzi)
+  let min = 0, senza = 0;
+  lista.forEach(r => { const m = minutiPezzo[r.codice]; if(m) min += m * r.saldo; else if(r.saldo > 0) senza++; });
+  const tot = document.getElementById('totale-uomo');
+  tot.style.display = min || senza ? '' : 'none';
+  tot.innerHTML = `⏱ Da produrre: <b>${fmt(min / 60)} h uomo</b> · <b>${fmt(min / MIN_GIORNO)} gg uomo</b>${senza ? ` <small>· ${senza} senza tempi</small>` : ''}`;
+  const oggi = new Date().toISOString().slice(0, 10);
+  document.getElementById('contenuto').innerHTML = lista.length ? `<table><thead><tr>
+      <th>Prio.</th><th style="text-align:left">Codice</th><th>Commessa / cliente</th><th>OP</th><th>Ultima fase</th>
+      <th>Pianificati</th><th>Fatti</th><th>Saldo</th><th>Avanzamento</th><th>Consegna</th></tr></thead><tbody>
+    ${lista.map(r => { const inCorso = lavoriInCorso(r); const i = righe.indexOf(r); return `<tr class="riga ${inCorso.length ? 'in-produzione' : ''}" onclick="apriPopup(${i})">
+      <td><span class="prio ${r.priorita <= 1 ? 'p1' : ''}">${esc(r.priorita)}</span></td>
+      <td><div class="codice-cella">${fotoPrima[r.codice] ? `<img class="miniatura" src="/api/foto_articolo/file/${fotoPrima[r.codice]}" loading="lazy">` : '<div class="miniatura-vuota">📦</div>'}
+        <div><div class="codice">${esc(r.codice)}</div><div class="descr">${esc(r.descrizione)}</div>
+        ${codiciInterni[r.codice] ? `<div class="descr" style="color:#7fd3ff;font-weight:700">MW ${esc(codiciInterni[r.codice])}</div>` : ''}
+        ${inCorso.map(l => `<div class="tag-in-prod">🟢 IN PRODUZIONE · <b>${esc(l.operaio)}</b>${l.descrizione || l.fase ? ' · ' + esc(l.descrizione || l.fase) : ''}${l.dalle ? ' · dalle ' + esc(l.dalle) : ''}${durata(l.minuti) ? ` (${durata(l.minuti)})` : ''}</div>`).join('')}</div></div></td>
+      <td><b>${esc(r.commessa) || '—'}</b><div class="descr">${esc(r.cliente)}</div></td>
+      <td class="descr">${esc(r.op)}</td>
+      <td>${r.ultima_fase ? `<span class="fase">${esc(r.ultima_fase)}</span>` : '<span class="descr">ciclo mancante</span>'}</td>
+      <td>${r.pianificati}</td><td>${r.buoni}${r.scarto ? `<div class="descr" style="color:#ff8a8a">scarto ${r.scarto}</div>` : ''}</td>
+      <td><span class="saldo ${r.saldo ? '' : 'zero'}">${r.saldo}</span></td>
+      <td><div class="barra-av"><div style="width:${r.pct}%"></div></div><div class="descr">${r.pct}%</div></td>
+      <td class="consegna ${r.data_prevista && r.data_prevista < oggi && r.saldo ? 'ritardo' : ''}">${dataIt(r.data_prevista)}</td></tr>`; }).join('')}
+    </tbody></table>` : '<div class="vuoto">Nessun ordine di produzione aperto.</div>';
+}
+
+function rigaReale(standard, reale, nota){
+  if(reale == null) return '<div class="fase-reale"><i>Reale: nessuna produzione registrata</i></div>';
+  const d = standard > 0 ? Math.round((reale - standard) / standard * 100) : null;
+  const cl = d == null ? '' : (d > 5 ? 'lento' : (d < -5 ? 'veloce' : 'ok'));
+  return `<div class="fase-reale ${cl}">Reale medio: <b>${fmt(reale)}</b> min/pz${d != null ? `<span class="delta">${d > 0 ? '▲ +' : (d < 0 ? '▼ ' : '= ')}${d}%</span>` : ''}${nota ? ` <small>${esc(nota)}</small>` : ''}</div>`;
+}
+async function apriPopup(i){
+  const r = righe[i];
+  if(!r) return;
+  const box = document.getElementById('popup-box');
+  box.innerHTML = `<div class="popup-testa"><div><div class="popup-codice">${esc(r.codice)}</div>
+      <div class="descr" style="font-size:14px">${esc(r.descrizione)}</div>
+      <div class="descr">${esc(r.op)} · commessa <b>${esc(r.commessa) || '—'}</b> ${esc(r.cliente)} · ultima fase <b>${esc(r.ultima_fase || '—')}</b> · consegna ${dataIt(r.data_prevista)}</div></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-etichetta" onclick="stampaEtichetta(${i})">🏷️ Etichetta</button>
+        <button class="btn btn-chiudi" onclick="chiudiPopup()">✕ Chiudi</button></div></div>
+    <div class="numeri"><div class="numero"><div>Pianificati</div><b>${r.pianificati}</b></div><div class="numero"><div>Fatti</div><b style="color:#5be39a">${r.buoni}</b></div>
+      <div class="numero"><div>Scarto</div><b style="color:#ff8a8a">${r.scarto}</b></div><div class="numero"><div>Saldo</div><b style="color:#e0a800">${r.saldo}</b></div></div>
+    <div class="popup-griglia">
+      <div class="box"><h3>⏱ Tempi per fase — standard e reale (MasterWork)</h3><div id="pp-tempi">Caricamento…</div>
+        <h3 style="margin-top:12px">🔁 Ciclo di lavoro</h3><div id="pp-ciclo">Caricamento…</div></div>
+      <div class="box"><h3>📷 Foto</h3><div id="pp-foto">Caricamento…</div>
+        <h3 style="margin-top:12px">📐 Documenti e disegni</h3><div id="pp-doc" class="lista">Caricamento…</div></div>
+      <div class="box"><h3>🎨 Scheda trattamenti</h3><div id="pp-schede" class="lista">Caricamento…</div>
+        <h3 style="margin-top:12px">🧩 Distinta base (per il saldo)</h3><div id="pp-distinta">Caricamento…</div></div>
+    </div>`;
+  document.getElementById('popup').classList.add('aperto');
+  // tempi da MasterWork
+  fetch('/api/masterwork/tempi-standard/' + encodeURIComponent(r.codice)).then(x => x.json()).then(d => {
+    const el = document.getElementById('pp-tempi'); if(!el) return;
+    if(!d.ok){ el.innerHTML = `<div class="descr">⚠️ ${esc(d.error || 'Non disponibili')}</div>`; return; }
+    if(!d.fasi.length){ el.innerHTML = '<div class="descr">Nessun tempo in MasterWork per questo codice.</div>'; return; }
+    el.innerHTML = d.fasi.map(f => `<div class="fase-riga"><div><div class="fase-nome">${esc(f.fase)}</div><div class="fase-desc">${esc(f.descrizione_fase || '')}</div></div>
+        <div class="fase-min">${fmt(f.minuti)} <small>min/pz</small></div>${rigaReale(f.minuti, f.minuti_reali, f.n_lavori ? f.n_lavori + ' lavori' : '')}</div>`).join('') +
+      `<div class="fase-riga" style="border:1px solid #1e6fa5"><div class="fase-nome">TOTALE per pezzo</div><div class="fase-min">${fmt(d.totale_minuti)} <small>min/pz</small></div>
+        ${d.totale_reale != null ? rigaReale(d.totale_standard_con_reale, d.totale_reale, d.reale_parziale ? 'solo fasi con produzioni' : '') : ''}</div>
+      ${r.saldo ? `<div class="descr" style="margin-top:6px">Per il saldo di ${r.saldo} pz: <b style="color:#fff">${fmt(d.totale_minuti * r.saldo / 60)} h uomo</b></div>` : ''}`;
+  }).catch(() => { const el = document.getElementById('pp-tempi'); if(el) el.textContent = '⚠️ MasterWork non risponde'; });
+  // dettaglio dall'OP
+  let d;
+  try{ d = await (await fetch('/api/carpenteria/op/' + encodeURIComponent(r.op))).json(); }catch(e){ d = null; }
+  if(!document.getElementById('pp-ciclo')) return;
+  if(!d || !d.ok){ ['pp-ciclo', 'pp-foto', 'pp-doc', 'pp-schede', 'pp-distinta'].forEach(id => document.getElementById(id).textContent = '⚠️ Non disponibile'); return; }
+  document.getElementById('pp-ciclo').innerHTML = d.ciclo.length ? d.ciclo.map(f => `<div class="fase-riga"><div class="fase-nome">${f.sequenza}. ${esc(f.centro)}</div>
+      ${f.pezzi_ora ? `<div class="descr">${fmt(f.pezzi_ora)} pz/ora</div>` : ''}</div>`).join('') : '<div class="descr">Ciclo non impostato.</div>';
+  document.getElementById('pp-foto').innerHTML = d.foto.length ? `<img class="foto-grande" src="/api/foto_articolo/file/${d.foto[0].id}">
+      ${d.foto.length > 1 ? `<div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">${d.foto.slice(1).map(f => `<img src="/api/foto_articolo/file/${f.id}" style="width:60px;height:60px;object-fit:cover;border-radius:4px;cursor:pointer" onclick="this.closest('.box').querySelector('.foto-grande').src=this.src">`).join('')}</div>` : ''}`
+    : '<div class="descr">Nessuna foto.</div>';
+  document.getElementById('pp-doc').innerHTML = d.documenti.length ? d.documenti.map(x =>
+      `<a href="/api/totem/documenti/file/${x.id}" target="_blank" rel="noopener">${/pdf/i.test(x.mime) ? '📄' : (/image/i.test(x.mime) ? '🖼️' : '📎')} ${esc(x.nome)}</a>`).join('')
+    : '<div class="descr">Nessun documento.</div>';
+  document.getElementById('pp-schede').innerHTML = d.schede.length ? d.schede.map(s =>
+      `<a href="/schede_trattamenti/${s.id}/stampa" target="_blank" rel="noopener"><b>${esc(s.tipo)}</b>${s.colore ? ' · ' + esc(s.colore) : ''}
+        <div class="descr">${esc(s.numero)} · ${esc(s.fornitore)}${s.commessa ? ' · commessa ' + esc(s.commessa) : ''} · ${esc(s.data)}</div></a>`).join('')
+    : '<div class="descr">Nessuna scheda trattamenti per questo codice.</div>';
+  document.getElementById('pp-distinta').innerHTML = d.distinta.length ? `<table class="mini"><thead><tr><th style="text-align:left">Codice</th><th>Per pz</th><th>Per saldo</th><th>Giacenza</th></tr></thead><tbody>
+      ${d.distinta.map(c => `<tr><td style="text-align:left"><b>${esc(c.codice)}</b></td><td>${fmt(c.per_pezzo, 3)}</td><td>${fmt(c.per_saldo, 3)}</td>
+        <td class="${c.giacenza + 1e-9 < c.per_saldo ? 'manca' : ''}">${fmt(c.giacenza, 3)}</td></tr>`).join('')}</tbody></table>`
+    : '<div class="descr">Nessun componente.</div>';
+}
+function stampaEtichetta(i){
+  const r = righe[i];
+  const p = new URLSearchParams({codice: r.codice, descrizione: r.descrizione, quantita: r.saldo || r.pianificati});
+  window.open('/scheda-materiale-stampa?' + p.toString(), '_blank');
+}
+function chiudiPopup(){ document.getElementById('popup').classList.remove('aperto'); }
+document.addEventListener('keydown', e => { if(e.key === 'Escape') chiudiPopup(); });
+carica();
+setInterval(() => { if(!document.getElementById('popup').classList.contains('aperto')) carica(); }, 20000);
+</script>
+</body>
+</html>

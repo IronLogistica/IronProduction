@@ -7860,3 +7860,87 @@ def api_cerca_materiale_sostitutivo():
     risultati.sort(key=lambda r: (not r['simile'], r['giacenza'] <= 0, not r['codice'].startswith(q) if q else False,
                                   r['codice']))
     return jsonify(risultati[:25])
+
+
+# ══ LIVE CARPENTERIA (Mauri e Angelo, 10/12/2026) ═══════════════════════════════════════════════
+# Monitor d'officina come il LIVE Conto lavoro, ma per i NOSTRI prodotti: tutti gli Ordini di
+# Produzione aperti in una lista unica per priorità (nessun raggruppamento), ognuno con l'ULTIMA
+# fase del suo ciclo (Saldatura, ma anche Piegatura per gli archetti...). Popup del codice con
+# tempi per fase (da MasterWork), foto, documenti, scheda trattamenti, distinta ed etichetta.
+# Solo lettura: la stessa postazione blindata del LIVE Conto lavoro può aprirlo.
+@pp_bp.get('/carpenteria/live')
+def pagina_live_carpenteria():
+    from blueprints.conto_lavoro.routes import COOKIE_TOTEM, angelo_attivo
+    capo = angelo_attivo() or (request.args.get('capo') == '1' and request.cookies.get(COOKIE_TOTEM) != '1')
+    risposta = current_app.make_response(render_template('produzione_pp/live_carpenteria.html', postazione=not capo))
+    if not capo and not angelo_attivo():
+        risposta.set_cookie(COOKIE_TOTEM, '1', max_age=10 * 365 * 24 * 3600, httponly=True, samesite='Lax',
+                            secure=request.is_secure or request.headers.get('X-Forwarded-Proto') == 'https')
+    risposta.headers['Cache-Control'] = 'no-store'
+    return risposta
+
+
+@pp_bp.get('/api/carpenteria/live')
+def api_live_carpenteria():
+    """Ordini di Produzione aperti (stati che impegnano) in ordine di priorità, con l'ultima fase del ciclo."""
+    from models import FotoArticolo
+    ordini = (OrdineProduzione.query.filter(OrdineProduzione.stato.in_(STATI_CHE_IMPEGNANO))
+              .order_by(OrdineProduzione.priorita, *_ordine_impegno()).all())
+    codici = {o.codice_articolo for o in ordini}
+    centri = {c.id: c.nome for c in CentroCostoWood.query.all()}
+    ultima = {}
+    if codici:
+        for f in CicloLavoroWood.query.filter(CicloLavoroWood.codice.in_(codici)).all():
+            if f.codice not in ultima or f.sequenza > ultima[f.codice].sequenza:
+                ultima[f.codice] = f
+    con_foto = ({c for (c,) in db.session.query(FotoArticolo.codice_articolo)
+                 .filter(FotoArticolo.codice_articolo.in_(codici)).distinct().all()} if codici else set())
+    righe = []
+    for o in ordini:
+        f = ultima.get(o.codice_articolo)
+        pian, buoni = o.qta_pianificata or 0, o.qta_buona or 0
+        righe.append({'op': o.codice, 'codice': o.codice_articolo, 'descrizione': o.descrizione or '',
+                      'cliente': o.cliente or o.cliente_commessa_esterna or '', 'commessa': o.commessa or '',
+                      'priorita': o.priorita, 'stato': o.stato,
+                      'data_prevista': o.data_prevista.isoformat() if o.data_prevista else '',
+                      'pianificati': pian, 'buoni': buoni, 'scarto': o.qta_scarto or 0,
+                      'saldo': max(pian - buoni, 0), 'pct': round(min(100, buoni / pian * 100)) if pian else 0,
+                      'ultima_fase': centri.get(f.centro_costo_id, '') if f else '',
+                      'ha_foto': o.codice_articolo in con_foto})
+    return jsonify(righe)
+
+
+@pp_bp.get('/api/carpenteria/op/<path:op_code>')
+def api_live_carpenteria_op(op_code):
+    """Dettaglio per il popup: ciclo, distinta con giacenza, foto, documenti, schede trattamento."""
+    from models import FotoArticolo, DocumentoTecnicoArticolo, SchedaTrattamento
+    o = OrdineProduzione.query.filter_by(codice=op_code).first_or_404()
+    centri = {c.id: c.nome for c in CentroCostoWood.query.all()}
+    ciclo = [{'sequenza': f.sequenza, 'centro': centri.get(f.centro_costo_id, ''),
+              'pezzi_ora': f.produttivita_oraria or 0}
+             for f in CicloLavoroWood.query.filter_by(codice=o.codice_articolo).order_by(CicloLavoroWood.sequenza).all()]
+    distinta = []
+    try:
+        componenti = [c for c in _esplodi_componenti_op(o) if c['codice'] != o.codice_articolo]
+    except Exception:
+        componenti = []
+    giac = ({g.codice: g.quantita or 0 for g in
+             GiacenzaWood.query.filter(GiacenzaWood.codice.in_({c['codice'] for c in componenti})).all()}
+            if componenti else {})
+    saldo = max((o.qta_pianificata or 0) - (o.qta_buona or 0), 0)
+    for c in componenti:
+        distinta.append({'codice': c['codice'], 'descrizione': c.get('descrizione') or '',
+                         'per_pezzo': c['moltiplicatore'], 'per_saldo': round(c['moltiplicatore'] * saldo, 3),
+                         'giacenza': round(giac.get(c['codice'], 0), 3)})
+    foto = [{'id': x.id, 'nome': x.nome_file} for x in
+            FotoArticolo.query.filter_by(codice_articolo=o.codice_articolo).order_by(FotoArticolo.caricato_il.desc()).all()]
+    documenti = [{'id': x.id, 'nome': x.nome_file, 'mime': x.tipo_mime} for x in
+                 DocumentoTecnicoArticolo.query.filter_by(codice_articolo=o.codice_articolo)
+                 .order_by(DocumentoTecnicoArticolo.caricato_il.desc()).all()]
+    schede = []
+    for s in (SchedaTrattamento.query.filter(db.func.upper(SchedaTrattamento.codice_articolo) == o.codice_articolo.upper())
+              .order_by(SchedaTrattamento.id.desc()).limit(5).all()):
+        schede.append({'id': s.id, 'numero': s.numero_scheda, 'tipo': s.info_trattamento.get('label', s.tipo_trattamento),
+                       'colore': s.colore or '', 'fornitore': s.fornitore or '', 'commessa': s.commessa or '',
+                       'data': s.creato_il.strftime('%d/%m/%Y') if s.creato_il else ''})
+    return jsonify(ok=True, ciclo=ciclo, distinta=distinta, foto=foto, documenti=documenti, schede=schede)

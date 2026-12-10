@@ -164,7 +164,7 @@
 </style>
 </head>
 <body>
-<h1>🔴 LIVE Conto lavoro <button type="button" class="btn-stampa-elenco" onclick="stampaElenco()" title="Stampa al volo tutti i codici ancora da produrre">🖨️ Stampa elenco</button></h1>
+<h1>🔴 LIVE Conto lavoro <a href="/carpenteria/live{{ '' if postazione else '?capo=1' }}" style="font-size:12px;background:#1e6fa5;color:#fff;border-radius:6px;padding:5px 10px;text-decoration:none;font-weight:700;vertical-align:middle">↔ LIVE Carpenteria</a> <button type="button" class="btn-stampa-elenco" onclick="stampaElenco()" title="Stampa al volo tutti i codici ancora da produrre">🖨️ Stampa elenco</button></h1>
 <div class="sottotitolo" id="sottotitolo">Aggiornamento automatico ogni 20 secondi.</div>
 {% if postazione %}<a href="/conto-lavoro/live/sblocca" title="Sblocca (PIN di Angelo)"
    style="position:fixed;right:10px;bottom:8px;font-size:14px;opacity:.35;text-decoration:none">🔒</a>{% endif %}
