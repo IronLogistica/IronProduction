@@ -1341,6 +1341,7 @@ def _tempi_reali_mw(url_mw):
         except (requests.exceptions.RequestException, ValueError):
             lavori = None
         if isinstance(lavori, list):
+            _TEMPI_REALI_MW_CACHE['lavori'] = lavori
             somme = {}
             for l in lavori:
                 try:
@@ -7880,6 +7881,62 @@ def pagina_live_carpenteria():
     return risposta
 
 
+@pp_bp.post('/api/masterwork/fasi-prodotto')
+def api_masterwork_fasi_prodotto():
+    """FASI di MasterWork di ogni codice prodotto (fase A retro, B retro 2, C saldatura finale...) con tempo
+    standard e PEZZI FATTI in quella fase dalla data indicata (lavori completati, /api/analytics/lavori).
+    Per il LIVE Carpenteria, una riga per codice con le fasi divise (Mauri e Angelo, 10/12/2026).
+    Corpo: {"codici": {"C10": "2026-11-02", ...}} -> {"ok", "fasi": {"C10": [{fase, descrizione, minuti, pezzi}]}}"""
+    from concurrent.futures import ThreadPoolExecutor
+    richiesta = (request.get_json(silent=True) or {}).get('codici') or {}
+    if isinstance(richiesta, list):
+        richiesta = {c: None for c in richiesta}
+    codici = {str(c).strip(): (str(d)[:10] if d else '') for c, d in list(richiesta.items())[:300] if str(c).strip()}
+    url_mw = current_app.config.get('MASTERWORK_URL', '').rstrip('/')
+    if not url_mw:
+        return jsonify(ok=False, error='MASTERWORK_URL non impostato', fasi={})
+    anagrafica = _tempi_mw_dati()
+    if anagrafica is None:
+        return jsonify(ok=False, error='MasterWork non risponde', fasi={})
+    _tempi_reali_mw(url_mw)
+    lavori = _TEMPI_REALI_MW_CACHE.get('lavori') or []
+    app = current_app._get_current_object()
+
+    def uno(c):
+        with app.app_context():
+            return c, [i.strip().upper() for i in (_info_masterwork(c)['codice_interno'] or c).split(',') if i.strip()]
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        interni = dict(ex.map(uno, codici))
+    per_interno = {}
+    for a in anagrafica:
+        k = (a.get('codice_interno') or '').strip().upper()
+        per_interno.setdefault(k, []).append(a)
+    pezzi = {}
+    for l in lavori:
+        k = ((l.get('codice_interno') or '').strip().upper(), (l.get('fase') or '').strip().upper())
+        try:
+            n = float(l.get('pezzi_fatti') or 0)
+        except (TypeError, ValueError):
+            continue
+        if n:
+            pezzi.setdefault(k, []).append((str(l.get('giorno') or ''), n))
+    esito = {}
+    for c, dal in codici.items():
+        fasi = []
+        for x in interni.get(c) or []:
+            for a in sorted(per_interno.get(x, []), key=lambda a: (a.get('fase') or '')):
+                fase = (a.get('fase') or '').strip()
+                try:
+                    minuti = round(float(a.get('tempo_stimato') or 0), 2)
+                except (TypeError, ValueError):
+                    minuti = 0
+                fatti = sum(n for g, n in pezzi.get((x, fase.upper()), []) if not dal or g >= dal)
+                fasi.append({'interno': x, 'fase': fase, 'descrizione': a.get('descrizione_fase') or '',
+                             'minuti': minuti, 'pezzi': int(fatti)})
+        esito[c] = fasi
+    return jsonify(ok=True, fasi=esito)
+
+
 @pp_bp.get('/api/carpenteria/live')
 def api_live_carpenteria():
     """Ordini di Produzione aperti (stati che impegnano) in ordine di priorità, con l'ultima fase del ciclo."""
@@ -7906,6 +7963,7 @@ def api_live_carpenteria():
                       'pianificati': pian, 'buoni': buoni, 'scarto': o.qta_scarto or 0,
                       'saldo': max(pian - buoni, 0), 'pct': round(min(100, buoni / pian * 100)) if pian else 0,
                       'ultima_fase': centri.get(f.centro_costo_id, '') if f else '',
+                      'rilascio': (o.data_rilascio or o.creato_il).date().isoformat() if (o.data_rilascio or o.creato_il) else '',
                       'ha_foto': o.codice_articolo in con_foto})
     return jsonify(righe)
 

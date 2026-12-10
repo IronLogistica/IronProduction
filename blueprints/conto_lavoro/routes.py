@@ -287,7 +287,9 @@ _TOTEM_GET = ('/conto-lavoro/live', '/conto-lavoro/api/live', '/conto-lavoro/api
               '/favicon.ico', '/static/')
 _TOTEM_POST = ('/api/masterwork/codici-interni', '/api/masterwork/anomalie', '/api/masterwork/anomalie-tempi',
                '/api/masterwork/prodotto-ultima-fase', '/api/masterwork/tempi-standard',
-               '/api/masterwork/dichiarazioni-ultima-fase')
+               '/api/masterwork/dichiarazioni-ultima-fase',
+               # LIVE Carpenteria: fasi MasterWork e scheda trattamenti esterni da stampare (10/12/2026)
+               '/api/masterwork/fasi-prodotto', '/api/schede_trattamenti')
 
 
 def _consentito_alla_postazione(metodo, percorso):

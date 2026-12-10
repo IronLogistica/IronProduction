@@ -111,5 +111,27 @@ class TestFotoMasterWork(unittest.TestCase):
                                                           'descrizione': 'SALDATURA', 'dalle': '08:10', 'minuti': 75}]})
 
 
+    def test_fasi_prodotto(self):
+        """LIVE Carpenteria: fasi MasterWork del codice con i pezzi fatti da una data (Angelo, 10/12/2026)."""
+        def finto(url, params=None, timeout=None):
+            m = mock.Mock(ok=True)
+            if url.endswith('/api/analytics/articoli'):
+                m.json.return_value = [{'codice_interno': 'FZ240', 'fase': 'B', 'descrizione_fase': 'RETRO 2', 'tempo_stimato': 5},
+                                       {'codice_interno': 'FZ240', 'fase': 'A', 'descrizione_fase': 'RETRO', 'tempo_stimato': 4}]
+                return m
+            if url.endswith('/api/analytics/lavori'):
+                m.json.return_value = [{'codice_interno': 'FZ240', 'fase': 'A', 'giorno': '2026-12-01', 'pezzi_fatti': 7, 'durata_minuti': 30},
+                                       {'codice_interno': 'FZ240', 'fase': 'A', 'giorno': '2026-11-01', 'pezzi_fatti': 50, 'durata_minuti': 30},
+                                       {'codice_interno': 'FZ240', 'fase': 'B', 'giorno': '2026-12-02', 'pezzi_fatti': 3, 'durata_minuti': 30}]
+                return m
+            return self._risposta(url, params, timeout)
+        pp._TEMPI_MW_CACHE.update(t=0, dati=None)
+        pp._TEMPI_REALI_MW_CACHE.update(t=0, dati=None)
+        with mock.patch.object(pp.requests, 'get', side_effect=finto):
+            r = self.app.test_client().post('/api/masterwork/fasi-prodotto', json={'codici': {'AS_001693': '2026-11-15'}})
+        self.assertEqual([(f['fase'], f['descrizione'], f['pezzi']) for f in r.json['fasi']['AS_001693']],
+                         [('A', 'RETRO', 7), ('B', 'RETRO 2', 3)])
+
+
 if __name__ == '__main__':
     unittest.main()
