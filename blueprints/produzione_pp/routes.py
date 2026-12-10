@@ -5513,8 +5513,32 @@ def api_reintegro_scarti():
                     'da_rifare': da_rifare, 'saldo_ordine': saldo,
                     'indotto_da_scarto_a_valle': indotto_da_valle,
                 })
+    # COERENZA con la Dichiarazione Produzione (Mauri, 10/12/2026 — TPD32L3440, OP-2026-000101, Segatrice:
+    # "Dichiara →" apriva il centro ma l'ordine non c'era, quindi non si poteva reintegrare). Qui sopra il
+    # saldo conta solo le dichiarazioni; la pagina di dichiarazione conta anche WIP, giacenza riservata
+    # all'OP e pezzi gia' avanzati a valle. Un reintegro si mostra SOLO se quella riga e' davvero
+    # dichiarabile su quel centro, e "da rifare" non supera il saldo che la dichiarazione mostrera'.
+    risultato = _solo_reintegri_dichiarabili(risultato)
     risultato.sort(key=lambda r: -r['da_rifare'])
     return jsonify(risultato)
+
+
+def _solo_reintegri_dichiarabili(righe):
+    from flask import current_app
+    saldi = {}
+    for cid in {r['centro_id'] for r in righe}:
+        with current_app.test_request_context():
+            dati = api_dichiarazione_op_aperti(cid).get_json() or []
+        for g in dati:
+            for c in g.get('componenti') or []:
+                saldi[(cid, g['codice'], c.get('componente'))] = c.get('saldo') or 0
+    tenute = []
+    for r in righe:
+        saldo = saldi.get((r['centro_id'], r['op_code'], r['componente']), 0)
+        if saldo <= 0:
+            continue
+        tenute.append({**r, 'da_rifare': min(r['da_rifare'], saldo), 'saldo_ordine': saldo})
+    return tenute
 
 
 @pp_bp.get('/api/dichiarazione-produzione/<int:cid>/op-aperti')
