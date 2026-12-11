@@ -164,19 +164,31 @@ function dettaglioRighe(x){
   return `<div style="margin-top:12px;border:1px solid var(--border);border-radius:8px;padding:8px 10px">
     <div style="font-weight:800;margin-bottom:6px">${ddt ? '🚚 DDT' : '🧾 Fattura'} ${esc(x.numero)} — ${x.righe.length} righe lette${x.n_righe > x.righe.length ? ` (mostrate ${x.righe.length} di ${x.n_righe})` : ''}</div>
     <table class="mon-table" style="width:100%"><thead><tr><th>Codice</th><th>Descrizione</th><th>Q.tà</th>
-      ${ddt ? '<th>Ordine</th><th>Evasione</th>' : ''}</tr></thead>
-    <tbody>${x.righe.map(r => {
+      ${ddt ? '<th>Ordine</th><th>Evasione</th>' : ''}<th></th></tr></thead>
+    <tbody>${x.righe.map((r, i) => {
+      const chiave = `${x.tipo}|${x.numero}|${i}`;
+      const tolta = RIGHE_TOLTE.has(chiave);
       let controllo = '';
       if(ddt){
         if(!r.ordine) controllo = '<span style="color:#e0a800">⚠️ ordine non trovato nel programma: non evade nulla</span>';
         else if(!r.in_ordine) controllo = `<span style="color:#e0a800">⚠️ codice non presente nell'ordine ${esc(r.ordine)}</span>`;
         else controllo = `<span style="color:#1a9e5c">✅ evade ${esc(r.ordine)}</span> <span style="color:var(--text-dim)">· ordinata ${r.ordinata} · consegnata ora ${r.evasa_attuale}</span>`;
       }
-      return `<tr><td><b>${esc(r.codice)}</b></td><td>${esc(r.descrizione)}</td><td><b>${r.quantita ?? ''}</b></td>
-        ${ddt ? `<td>${esc(r.ordine || r.ordine_rif || '')}</td><td style="font-size:12px">${controllo}</td>` : ''}</tr>`;
+      if(tolta) controllo = '<span style="color:#ff8a8a;font-weight:700">🗑️ tolta: non verrà importata</span>';
+      return `<tr style="${tolta ? 'opacity:.45;text-decoration:line-through' : ''}"><td><b>${esc(r.codice)}</b></td><td>${esc(r.descrizione)}</td><td><b>${r.quantita ?? ''}</b></td>
+        ${ddt ? `<td>${esc(r.ordine || r.ordine_rif || '')}</td><td style="font-size:12px;text-decoration:none">${controllo}</td>` : ''}
+        <td style="text-decoration:none"><button class="btn btn-ghost" style="font-size:11px;padding:3px 8px;white-space:nowrap;${tolta ? '' : 'color:#ff8a8a'}"
+          onclick="toggliRiga('${esc(chiave).replace(/'/g, '&#39;')}')">${tolta ? '↩ rimetti' : '🗑️ togli'}</button></td></tr>`;
     }).join('')}</tbody></table></div>`;
 }
 
+// RIGHE DA TOGLIERE prima di confermare l'importazione (Mauri, 11/12/2026): es. 500006 bancale in legno
+const RIGHE_TOLTE = new Set();
+let ULTIMA_ANTEPRIMA = null;
+function toggliRiga(chiave){
+  if(RIGHE_TOLTE.has(chiave)) RIGHE_TOLTE.delete(chiave); else RIGHE_TOLTE.add(chiave);
+  if(ULTIMA_ANTEPRIMA) mostraEsito(ULTIMA_ANTEPRIMA);
+}
 async function importa(conferma){
   const files = document.getElementById('tw-file').files;
   const esito = document.getElementById('tw-esito');
@@ -185,11 +197,17 @@ async function importa(conferma){
   [...files].forEach(f => fd.append('files', f));
   fd.append('tipo', document.getElementById('tw-tipo').value);
   fd.append('conferma', conferma ? 'true' : 'false');
+  if(conferma) fd.append('escludi', JSON.stringify([...RIGHE_TOLTE]));
+  else RIGHE_TOLTE.clear();
   esito.innerHTML = conferma ? 'Importazione in corso…' : 'Lettura dei PDF…';
   let d;
   try{ d = await (await fetch('/conto-lavoro/api/triple-watch/importa', {method: 'POST', body: fd})).json(); }
   catch(e){ esito.innerHTML = '<span style="color:#c0392b">❌ Errore di rete.</span>'; return; }
   if(!d.ok){ esito.innerHTML = `<span style="color:#c0392b">❌ ${esc(d.error || 'Errore')}</span>`; return; }
+  mostraEsito(d);
+}
+function mostraEsito(d){
+  const esito = document.getElementById('tw-esito');
   const validi = d.documenti.filter(x => !x.errore);
   const tabella = `<table class="mon-table" style="width:100%;margin-top:6px"><thead><tr>
       <th>File</th><th>Tipo</th><th>Numero</th><th>Data</th><th>Cliente</th><th>Importo</th><th>Richiama</th><th>Righe</th><th></th></tr></thead>
@@ -207,11 +225,15 @@ async function importa(conferma){
     <div style="font-size:11px;color:var(--text-dim);margin-top:4px">✅ = già trovato nel programma · ❔ = non ancora presente (si aggancerà da solo quando arriva)</div>
     ${d.documenti.filter(x => !x.errore && (x.righe || []).length).map(dettaglioRighe).join('')}`;
   if(d.anteprima){
-    esito.innerHTML = `<b>${validi.length}</b> documento/i letti — controlla le righe qui sotto e poi premi <b>✅ Conferma importazione</b>` + tabella;
+    ULTIMA_ANTEPRIMA = d;
+    esito.innerHTML = `<b>${validi.length}</b> documento/i letti — controlla le righe qui sotto (🗑️ togli quelle che non c'entrano, es. bancali) e poi premi <b>✅ Conferma importazione</b>${RIGHE_TOLTE.size ? ` · <b style="color:#ff8a8a">${RIGHE_TOLTE.size} righe tolte</b>` : ''}` + tabella;
     document.getElementById('tw-conferma').disabled = !validi.length;
     return;
   }
-  esito.innerHTML = `<span style="color:#1a9e5c;font-weight:700">✅ Importati: ${d.nuovi} nuovi, ${d.aggiornati} aggiornati.${d.ordini_evasi ? ` Evasione (quantità consegnata) aggiornata su ${d.ordini_evasi} ordine/i.` : ''}</span>` + tabella;
+  ULTIMA_ANTEPRIMA = null;
+  const tolte = RIGHE_TOLTE.size;
+  RIGHE_TOLTE.clear();
+  esito.innerHTML = `<span style="color:#1a9e5c;font-weight:700">✅ Importati: ${d.nuovi} nuovi, ${d.aggiornati} aggiornati.${tolte ? ` ${tolte} righe tolte.` : ''}${d.ordini_evasi ? ` Evasione (quantità consegnata) aggiornata su ${d.ordini_evasi} ordine/i.` : ''}</span>` + tabella;
   document.getElementById('tw-conferma').disabled = true;
   document.getElementById('tw-scelta').style.display = 'none';
   document.getElementById('tw-file').value = '';

@@ -241,6 +241,16 @@ class TestTripleWatch(unittest.TestCase):
             o = clm.ClOrdine.query.filter_by(numero_ordine='293/IS').first()
             return [float(r.quantita_evasa) for r in o.righe]
 
+    def test_righe_tolte_in_importazione(self):
+        # Mauri, 11/12/2026: in anteprima si tolgono le righe che non c'entrano (es. bancali); non si salvano
+        r = self.c.post('/conto-lavoro/api/triple-watch/importa', data={
+            'files': (io.BytesIO(pdf(DDT_617)), 'ddt.pdf'), 'tipo': 'AUTO', 'conferma': 'true',
+            'escludi': '["DDT|617|1"]'}, content_type='multipart/form-data').json
+        self.assertTrue(r['ok'])
+        self.assertEqual(self._evase(), [3.0, 0.0])                    # AS_001695 tolta: non evade
+        did = next(d['id'] for d in self.c.get('/conto-lavoro/api/triple-watch/quadro').json['ddt_tutti'] if d['numero'] == '617')
+        self.assertEqual([x['codice'] for x in self.c.get(f'/conto-lavoro/api/triple-watch/documenti/{did}').json['documento']['righe']], ['AS_001693'])
+
     def test_evasione_automatica_dal_ddt(self):
         a = self._carica(pdf(DDT_617), 'ddt.pdf', conferma=False)
         righe = a['documenti'][0]['righe']
