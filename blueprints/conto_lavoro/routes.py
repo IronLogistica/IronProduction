@@ -36,6 +36,7 @@ from datetime import datetime
 
 import PyPDF2
 import hashlib
+import json
 import hmac
 import os
 from functools import wraps
@@ -1483,6 +1484,12 @@ def api_tw_importa():
         return jsonify(ok=False, error='Scegli uno o piu\' file PDF.'), 400
     tipo_richiesto = (request.form.get('tipo') or 'AUTO').upper()
     conferma = (request.form.get('conferma') or '').lower() == 'true'
+    # RIGHE TOLTE in anteprima (Mauri, 11/12/2026 — es. 500006 bancale in legno, che non c'entra con gli
+    # ordini): ["DDT|734|4", ...] = tipo|numero|posizione della riga letta dal PDF. Non vengono salvate.
+    try:
+        esclusi = {str(x) for x in json.loads(request.form.get('escludi') or '[]')}
+    except (ValueError, TypeError):
+        esclusi = set()
     risultati, salvati, aggiornati = [], 0, 0
     ordini_toccati = set()
     for f in files:
@@ -1535,6 +1542,8 @@ def api_tw_importa():
                 continue
             esistente = ClTwDocumento.query.filter_by(tipo=d['tipo'], numero=d['numero'], anno=anno).first()
             voce['gia_presente'] = bool(esistente)
+            if conferma and esclusi:
+                d['righe'] = [r for i, r in enumerate(d['righe']) if f"{d['tipo']}|{d['numero']}|{i}" not in esclusi]
             if conferma:
                 if d['tipo'] == 'DDT':
                     ordini_toccati.update(o.id for o in ordini_rif)

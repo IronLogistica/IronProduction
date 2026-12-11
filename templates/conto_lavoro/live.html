@@ -250,7 +250,11 @@ let prodottoMW = {};
 let dalProdotta = {};   // codice -> data da cui MasterWork conta la Prodotta (ordine attivo piu' vecchio)
 async function caricaProdottoMW(gruppi){
   const dal = {};
+  // PRODOTTA SOLO DEGLI ORDINI APERTI (Mauri, 11/12/2026 — S5-17: ordinata 2, prodotta 27, saldo -25): MasterWork
+  // conta i pezzi dalla data dell'ordine APERTO piu' vecchio; gli ordini chiusi (tutto consegnato) non
+  // allargano piu' il periodo, i loro pezzi restano solo nei movimenti di magazzino.
   gruppi.forEach(g => g.ordini.forEach(o => o.righe.forEach(r => {
+    if(r.quantita > 0 && r.quantita_evasa + 1e-6 >= r.quantita) return;
     const d = o.data || null;
     if(!(r.codice in dal)) dal[r.codice] = d;
     else if(d && (!dal[r.codice] || d < dal[r.codice])) dal[r.codice] = d;
@@ -550,7 +554,11 @@ async function carica(){
       const chiusa = ({r}) => r.quantita > 0 && r.quantita_evasa + 1e-6 >= r.quantita;
       const partiChiuse = m.parti.filter(chiusa);
       partiChiuse.forEach(({o, r}) => chiusi.push({g, tipo, o, r, codice: m.codice, descrizione: m.descrizione}));
-      const evasaChiuseAuto = partiChiuse.filter(({r}) => !r.prodotta_manuale).reduce((t, {r}) => t + r.quantita_evasa, 0);
+      // pezzi consegnati con ordini chiusi DENTRO il periodo contato da MasterWork (stessa data o dopo l'ordine
+      // aperto piu' vecchio): sono pezzi prodotti per quelli, non per gli aperti, quindi si tolgono
+      const dalAperti = dalProdotta[m.codice] || '';
+      const evasaChiuseAuto = partiChiuse.filter(({o}) => !dalAperti || (o.data || '') >= dalAperti)
+        .reduce((t, {r}) => t + r.quantita_evasa, 0);
       m.parti = m.parti.filter(x => !chiusa(x));
       if(!m.parti.length) return null;                       // tutti gli ordini del codice chiusi: solo in fondo
       m.n_chiusi = partiChiuse.length;
