@@ -40,6 +40,10 @@
   .tag-in-prod{display:inline-block;margin-top:4px;padding:3px 8px;border-radius:6px;background:#0f5132;color:#d4ffe7;border:1px solid #1fd17a;font-size:11px;font-weight:700}
   .tag-in-prod b{color:#fff}
   .vuoto{color:var(--text-dim);font-style:italic;padding:20px;text-align:center}
+  .titolo-chiusi{margin:28px 0 8px;padding:10px 14px;border-left:4px solid #1a9e5c;background:#0f2237;border-radius:6px;font-weight:900;color:#9be3b5}
+  .titolo-chiusi span{font-size:11px;color:var(--text-dim);font-weight:600;margin-left:6px}
+  table.tab-chiusi{opacity:.85} table.tab-chiusi td{padding:5px 8px}
+  .chiuso-ok{color:#5be39a;font-weight:900;white-space:nowrap}
   .chip-fase{display:inline-block;background:#132a42;border:1px solid #1e3a55;border-radius:6px;padding:3px 7px;font-size:11px;color:#cfe3f7;white-space:nowrap}
   .chip-fase b{color:#7fd3ff} .chip-fase .n{font-weight:900;color:#e0a800;margin-left:3px}
   .chip-fase.fatta{border-color:#1a9e5c;background:#0f3d26} .chip-fase.fatta .n{color:#5be39a}
@@ -81,6 +85,7 @@
 {% if postazione %}<a href="/conto-lavoro/live/sblocca" title="Sblocca (PIN di Angelo)" style="position:fixed;right:10px;bottom:8px;font-size:14px;opacity:.35;text-decoration:none">🔒</a>{% endif %}
 <div class="barra"><div id="filtri"></div><span id="totale-uomo" class="uomo-totale" style="display:none"></span></div>
 <div id="contenuto"><div class="vuoto">Caricamento…</div></div>
+<div id="chiusi"></div>
 <div id="popup" onclick="if(event.target===this) chiudiPopup()"><div class="popup-box" id="popup-box"></div></div>
 
 <script>
@@ -91,7 +96,7 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 {% endif %}
 const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MIN_GIORNO = 480;
-let ops = [], righe = [], filtro = '', codiciInterni = {}, inProduzione = [], minutiPezzo = {}, fotoPrima = {}, fasiMW = {}, giri = 0;
+let chiusi = [], ops = [], righe = [], filtro = '', codiciInterni = {}, inProduzione = [], minutiPezzo = {}, fotoPrima = {}, fasiMW = {}, giri = 0;
 // UNA RIGA PER CODICE (Angelo, 10/12/2026): gli OP dello stesso codice si sommano; le fasi MasterWork divise nella riga
 function raggruppa(lista){
   const mappa = new Map();
@@ -141,12 +146,13 @@ async function carica(){
   giri++;
   try{ ops = await (await fetch('/api/carpenteria/live')).json(); }catch(e){ return; }
   if(!Array.isArray(ops)) return;
-  righe = raggruppa(ops);
+  chiusi = ops.filter(o => o.chiuso).sort((a, b) => (b.rilascio || '').localeCompare(a.rilascio || ''));
+  righe = raggruppa(ops.filter(o => !o.chiuso));
   await Promise.all([caricaDatiMW(righe.map(r => r.codice)), caricaFasi()]);
   await caricaFoto();
   disegna();
   document.getElementById('sottotitolo').textContent =
-    `${righe.length} codici · ${ops.length} ordini aperti, per priorità · aggiornato alle ${new Date().toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})} · tocca un codice per i dettagli`;
+    `${righe.length} codici · ${ops.length - chiusi.length} ordini aperti, per priorità · aggiornato alle ${new Date().toLocaleTimeString('it-IT', {hour:'2-digit', minute:'2-digit'})} · tocca un codice per i dettagli`;
 }
 async function caricaFoto(){
   const servono = [...new Set(righe.filter(r => r.ha_foto && !(r.codice in fotoPrima)).map(r => r.codice))];
@@ -187,6 +193,20 @@ function disegna(){
       <td><div class="barra-av"><div style="width:${r.pct}%"></div></div><div class="descr">${r.pct}%</div></td>
       <td class="consegna ${r.data_prevista && r.data_prevista < oggi && r.saldo ? 'ritardo' : ''}">${dataIt(r.data_prevista)}</td></tr>`; }).join('')}
     </tbody></table>` : '<div class="vuoto">Nessun ordine di produzione aperto.</div>';
+  disegnaChiusi();
+}
+// ULTIMI ORDINI CHIUSI in fondo, come nel LIVE Conto lavoro (Mauri, 11/12/2026)
+function disegnaChiusi(){
+  const lista = chiusi.filter(o => !filtro || (o.ultima_fase || '—') === filtro).slice(0, 40);
+  document.getElementById('chiusi').innerHTML = lista.length ? `
+    <div class="titolo-chiusi">✅ ULTIMI ORDINI CHIUSI <span>tutto prodotto — tolti dai codici in alto</span></div>
+    <table class="tab-chiusi"><thead><tr><th style="text-align:left">Codice</th><th>Ordine di produzione</th><th>Commessa / cliente</th>
+      <th>Ultima fase</th><th>Pianificati</th><th>Fatti</th><th>Rilascio</th><th></th></tr></thead><tbody>
+    ${lista.map(o => `<tr><td style="text-align:left"><span class="codice">${esc(o.codice)}</span><div class="descr">${esc(o.descrizione)}</div></td>
+      <td class="descr">${esc(o.op)}</td><td><b>${esc(o.commessa) || '—'}</b><div class="descr">${esc(o.cliente)}</div></td>
+      <td>${o.ultima_fase ? `<span class="fase">${esc(o.ultima_fase)}</span>` : '—'}</td>
+      <td>${o.pianificati}</td><td>${o.buoni}</td><td>${dataIt(o.rilascio)}</td>
+      <td><span class="chiuso-ok">✅ ${o.stato === 'Tecnicamente completato' ? 'COMPLETATO' : 'PRODOTTO'}</span></td></tr>`).join('')}</tbody></table>` : '';
 }
 
 function chipFasi(r){

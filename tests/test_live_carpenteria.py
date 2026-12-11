@@ -33,7 +33,8 @@ class TestLiveCarpenteria(unittest.TestCase):
 
     def test_lista_e_dettaglio(self):
         r = self.c.get('/api/carpenteria/live').json
-        self.assertEqual([(x['op'], x['ultima_fase'], x['saldo']) for x in r], [('OP-1', 'Saldatura', 6), ('OP-2', 'Piegatura', 0)])
+        self.assertEqual([(x['op'], x['ultima_fase'], x['saldo'], x['chiuso']) for x in r],
+                         [('OP-1', 'Saldatura', 6, False), ('OP-2', 'Piegatura', 0, True)])   # OP-2 tutto prodotto: chiuso
         d = self.c.get('/api/carpenteria/op/OP-1').json
         self.assertEqual([f['centro'] for f in d['ciclo']], ['Segatrice', 'Saldatura'])
         self.assertEqual([(c['codice'], c['per_saldo'], c['giacenza']) for c in d['distinta']], [('TUBO', 12.0, 5)])
