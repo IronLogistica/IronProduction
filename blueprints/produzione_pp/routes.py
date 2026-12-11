@@ -7943,6 +7943,8 @@ def api_live_carpenteria():
     from models import FotoArticolo
     ordini = (OrdineProduzione.query.filter(OrdineProduzione.stato.in_(STATI_CHE_IMPEGNANO))
               .order_by(OrdineProduzione.priorita, *_ordine_impegno()).all())
+    # ULTIMI ORDINI CHIUSI (Mauri, 11/12/2026): come nel LIVE Conto lavoro vanno in fondo, non tra i codici
+    # in alto. Chiuso = tutto prodotto (fatti >= pianificati) o OP "Tecnicamente completato".
     codici = {o.codice_articolo for o in ordini}
     centri = {c.id: c.nome for c in CentroCostoWood.query.all()}
     ultima = {}
@@ -7964,6 +7966,7 @@ def api_live_carpenteria():
                       'saldo': max(pian - buoni, 0), 'pct': round(min(100, buoni / pian * 100)) if pian else 0,
                       'ultima_fase': centri.get(f.centro_costo_id, '') if f else '',
                       'rilascio': (o.data_rilascio or o.creato_il).date().isoformat() if (o.data_rilascio or o.creato_il) else '',
+                      'chiuso': o.stato == 'Tecnicamente completato' or (pian > 0 and buoni >= pian),
                       'ha_foto': o.codice_articolo in con_foto})
     return jsonify(righe)
 
