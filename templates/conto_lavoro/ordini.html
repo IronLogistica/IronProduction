@@ -608,6 +608,7 @@ async function salvaStatoArticolo(id, codice, sel){
   sel.disabled = false;
 }
 
+let MOSTRA_CHIUSE = false;
 async function caricaRiepilogo(){
   const box = document.getElementById('riepilogo-box');
   let gruppi;
@@ -618,8 +619,20 @@ async function caricaRiepilogo(){
     return;
   }
   await claCarica([...new Set(gruppi.flatMap(g => g.ordini.flatMap(o => o.righe.map(r => r.codice))))]);
-  box.innerHTML = gruppi.map(g => {
-    const righe = g.ordini.flatMap(o => o.righe.map(r => ({...r, numero_ordine: o.numero_ordine, rif_cliente: o.rif_cliente, ordine_id: o.id, sospeso: o.sospeso})));
+  // RIGHE CHIUSE NASCOSTE (Mauri, 12/12/2026): tutto consegnato (evasa >= ordinata) non serve al riscontro con
+  // Zucchetti; si possono rivedere con "mostra anche le chiuse". Clic sull'ordine: popup per correggere
+  // ordinata / prodotta / evasa, poi si aggiorna tutto.
+  const chiusa = r => r.quantita > 0 && r.quantita_evasa + 1e-6 >= r.quantita;
+  const nChiuse = gruppi.reduce((t, g) => t + g.ordini.reduce((u, o) => u + o.righe.filter(chiusa).length, 0), 0);
+  const barra = `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:12px;color:var(--text-dim)">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer"><input type="checkbox" ${MOSTRA_CHIUSE ? 'checked' : ''}
+        onchange="MOSTRA_CHIUSE=this.checked;caricaRiepilogo()"> mostra anche le righe chiuse (tutto consegnato: ${nChiuse})</label>
+      <span>· clicca sul numero d'ordine per correggere ordinata, prodotta ed evasa</span></div>`;
+  box.innerHTML = barra + gruppi.map(g => {
+    const righe = g.ordini.flatMap(o => o.righe.map(r => ({...r, numero_ordine: o.numero_ordine, rif_cliente: o.rif_cliente, ordine_id: o.id, sospeso: o.sospeso})))
+      .filter(r => MOSTRA_CHIUSE || !chiusa(r));
+    if(!righe.length) return '';
+    const nOrdini = new Set(righe.map(r => r.ordine_id)).size;
     const tot_ordinata = righe.reduce((s, r) => s + r.quantita, 0);
     const tot_prodotta = righe.reduce((s, r) => s + r.quantita_prodotta, 0);
     const tot_saldo = righe.reduce((s, r) => s + r.saldo_da_produrre, 0);
@@ -627,13 +640,14 @@ async function caricaRiepilogo(){
     <div class="mon-section" style="margin-bottom:16px">
       <div style="padding:12px 14px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)">
         <b style="flex:1">👥 ${esc(g.cliente)}</b>
-        <span style="font-size:11px;color:var(--text-dim)">${g.ordini.length} ordine/i — ordinato ${tot_ordinata} · prodotto ${tot_prodotta} · saldo <b style="color:${tot_saldo > 0 ? '#e0a800' : '#1a9e5c'}">${tot_saldo}</b></span>
+        <span style="font-size:11px;color:var(--text-dim)">${nOrdini} ordine/i — ordinato ${tot_ordinata} · prodotto ${tot_prodotta} · saldo <b style="color:${tot_saldo > 0 ? '#e0a800' : '#1a9e5c'}">${tot_saldo}</b></span>
       </div>
       <div style="padding:10px 14px;overflow-x:auto">
         <table class="mon-table" style="width:100%">
           <thead><tr><th>Ordine</th><th>Rif. cliente</th><th>Codice</th><th title="Deciso da Angelo: lo vedono gli operai sul cellulare">Stato</th><th>Descrizione</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo</th><th>Avanz.</th><th>Anomalie</th></tr></thead>
-          <tbody>${righe.map(r => `<tr>
-              <td>${esc(r.numero_ordine)}${r.sospeso ? '<div style="font-size:10px;color:#e67e22;font-weight:800">⏸ SOSPESO</div>' : ''}</td><td>${esc(r.rif_cliente) || '—'}</td>
+          <tbody>${righe.map(r => `<tr style="${chiusa(r) ? 'opacity:.5' : ''}">
+              <td><a href="#" onclick="event.preventDefault();apriOrdine(${r.ordine_id})" title="Apri l'ordine: correggi ordinata, prodotta, evasa"
+                     style="color:#7fd3ff;font-weight:800;text-decoration:underline">${esc(r.numero_ordine)}</a>${chiusa(r) ? '<div style="font-size:10px;color:#1a9e5c;font-weight:800">✅ CHIUSA</div>' : ''}${r.sospeso ? '<div style="font-size:10px;color:#e67e22;font-weight:800">⏸ SOSPESO</div>' : ''}</td><td>${esc(r.rif_cliente) || '—'}</td>
               <td>${claCodice(r.codice)}${r.revisione ? `<div style="font-size:10px;color:#e0a800;font-weight:800" title="${esc(r.revisione.nota)}">🔁 DA REVISIONARE</div>` : ''}</td>
               <td>${r.articolo_id ? selectStatoArticolo(r) : ''}</td><td>${esc(r.descrizione)}</td>
               <td>${r.quantita}</td><td>${r.quantita_prodotta}</td><td>${r.quantita_evasa}</td>
