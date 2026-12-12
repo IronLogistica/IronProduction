@@ -42,9 +42,10 @@
   .descr{font-size:10px;color:#9fb8d0}
   .cod-interno{font-weight:800;color:#7fd3ff;white-space:nowrap}
   .cod-interno.manca{color:#3d6b8f;font-weight:400}
-  .saldo-badge{display:inline-block;min-width:34px;padding:3px 8px;border-radius:6px;border:1px solid #e0a80080;
-    color:#e0a800;font-weight:800}
-  .saldo-badge.completo{color:#1a9e5c;border-color:#1a9e5c80}
+  /* SALDO DA PRODURRE ben in vista: sfondo giallo e scritta nera (Mauri, 12/12/2026); a zero o sotto resta verde */
+  .saldo-badge{display:inline-block;min-width:40px;padding:4px 10px;border-radius:6px;background:#ffd000;color:#000;
+    border:1px solid #ffd000;font-weight:900;text-align:center}
+  .saldo-badge.completo{background:transparent;color:#1a9e5c;border-color:#1a9e5c80}
   .disp-badge{display:inline-block;min-width:34px;padding:3px 8px;border-radius:6px;font-weight:900;background:#0f3a26;color:#5be39a;border:1px solid #1a9e5c}
   .disp-badge.zero{background:transparent;color:#6b8aaa;border-color:#2a4560;font-weight:600}
   .disp-badge.negativo{background:#3a0f0f;color:#ff8a8a;border-color:#c0392b}
@@ -74,9 +75,9 @@
   .popup-numero{display:flex;justify-content:space-between;align-items:baseline;background:#0f2237;border-radius:8px;padding:10px 14px}
   .popup-numero span{font-size:12px;text-transform:uppercase;color:#4d9fd6;font-weight:700}
   .popup-numero b{font-size:30px;color:#fff}
-  .popup-numero.saldo{border:2px solid #e0a800}
-  .popup-numero.saldo b{color:#e0a800}
-  .popup-numero.saldo.completo{border-color:#1a9e5c}
+  .popup-numero.saldo{border:2px solid #ffd000;background:#ffd000}
+  .popup-numero.saldo b,.popup-numero.saldo:not(.completo) *{color:#000}
+  .popup-numero.saldo.completo{border-color:#1a9e5c;background:transparent}
   .popup-numero.saldo.completo b{color:#1a9e5c}
   .popup-chiudi{margin-top:auto;background:var(--accent);color:#fff;border:0;border-radius:8px;padding:10px;font-weight:800;cursor:pointer;font-size:14px}
   tr.sospeso td{opacity:.45}
