@@ -165,7 +165,7 @@
 </style>
 </head>
 <body>
-<h1>🔴 LIVE Conto lavoro <a href="/carpenteria/live{{ '' if postazione else '?capo=1' }}" style="font-size:12px;background:#1e6fa5;color:#fff;border-radius:6px;padding:5px 10px;text-decoration:none;font-weight:700;vertical-align:middle">↔ LIVE Carpenteria</a> <button type="button" class="btn-stampa-elenco" onclick="stampaElenco()" title="Stampa al volo tutti i codici ancora da produrre">🖨️ Stampa elenco</button></h1>
+<h1>🔴 LIVE Conto lavoro <a href="/carpenteria/live{{ '' if postazione else '?capo=1' }}" style="font-size:12px;background:#1e6fa5;color:#fff;border-radius:6px;padding:5px 10px;text-decoration:none;font-weight:700;vertical-align:middle">↔ LIVE Carpenteria</a> <button type="button" class="btn-stampa-elenco" onclick="stampaElenco()" title="Stampa al volo tutti i codici ancora da produrre">🖨️ Stampa elenco</button> <button type="button" class="btn-stampa-elenco" style="margin-left:6px;background:#0f6b3f" onclick="stampaDdtabili()" title="Stampa i codici con pezzi pronti da consegnare: si può fare il DDT">🖨️ Stampa DDTABILI</button></h1>
 <div class="sottotitolo" id="sottotitolo">Aggiornamento automatico ogni 20 secondi.</div>
 {% if postazione %}<a href="/conto-lavoro/live/sblocca" title="Sblocca (PIN di Angelo)"
    style="position:fixed;right:10px;bottom:8px;font-size:14px;opacity:.35;text-decoration:none">🔒</a>{% endif %}
@@ -487,6 +487,43 @@ function stampaElenco(){
   </style></head><body><div class="azioni"><button onclick="window.print()">🖨️ Stampa</button></div>
   <h1>Codici in produzione — Conto lavoro</h1><div class="sub">Da produrre (saldo > 0, ordini non sospesi) · stampato il ${esc(oggi)}</div>
   ${corpo || '<p>Nessun codice da produrre.</p>'}</body></html>`);
+  w.document.close();
+  setTimeout(() => { try{ w.focus(); w.print(); }catch(e){} }, 400);
+}
+// STAMPA DDTABILI (Mauri, 12/12/2026): i codici con pezzi pronti da consegnare (prodotto - consegnato > 0),
+// per cliente, con gli ordini aperti da richiamare nel DDT e una colonna per scrivere i pezzi caricati.
+function stampaDdtabili(){
+  const oggi = new Date().toLocaleString('it-IT', {timeZone: 'Europe/Rome', dateStyle: 'short', timeStyle: 'short'});
+  const tutte = [...elencoStampa.SALDATURA.map(m => ({...m, lav: 'Saldatura'})), ...elencoStampa.STELLE.map(m => ({...m, lav: 'Stelle'}))]
+    .filter(m => m.disponibile > 0);
+  const perCliente = new Map();
+  tutte.forEach(m => { if(!perCliente.has(m.g.cliente)) perCliente.set(m.g.cliente, []); perCliente.get(m.g.cliente).push(m); });
+  const corpo = [...perCliente.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([cliente, righe]) => {
+    righe.sort((a, b) => a.codice.localeCompare(b.codice));
+    const tot = righe.reduce((t, m) => t + m.disponibile, 0);
+    return `<h2>👥 ${esc(cliente)} <span class="tot">${righe.length} codic${righe.length === 1 ? 'e' : 'i'} · ${fmtQ(tot)} pz pronti</span></h2>
+      <table><thead><tr><th>Codice</th><th>Cod. interno</th><th>Descrizione</th><th>Lavoraz.</th><th>Ordini da richiamare</th>
+        <th>Ordinata</th><th>Prodotta</th><th>Già consegnata</th><th>PRONTI DA CONSEGNARE</th><th>Caricati ✍</th></tr></thead><tbody>
+      ${righe.map(m => `<tr><td><b>${esc(m.codice)}</b></td><td>${esc(codiciInterni[m.codice] || '—')}</td><td>${esc(m.descrizione)}</td><td>${m.lav}</td>
+        <td>${m.parti.map(({o, r}) => `${esc(o.numero_ordine)}${o.rif_cliente ? ' <small>(' + esc(o.rif_cliente) + ')</small>' : ''} <small>ord. ${fmtQ(r.quantita)} · cons. ${fmtQ(r.quantita_evasa)}</small>`).join('<br>')}</td>
+        <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n">${m.quantita_evasa}</td>
+        <td class="n pronti">${m.disponibile}</td><td class="scrivi"></td></tr>`).join('')}</tbody></table>`;
+  }).join('');
+  const w = window.open('', '_blank');
+  if(!w){ alert('Il browser ha bloccato la finestra di stampa: consentila per questo sito.'); return; }
+  w.document.write(`<!DOCTYPE html><html lang="it"><head><meta charset="UTF-8"><title>DDTabili</title><style>
+    @page{size:A4 landscape;margin:10mm} body{font-family:Arial,sans-serif;color:#000;margin:0;padding:8px}
+    h1{font-size:20px;margin:0 0 2px} .sub{font-size:12px;color:#444;margin-bottom:8px} h2{font-size:16px;margin:14px 0 4px}
+    h2 .tot{font-size:12px;font-weight:400;color:#333;margin-left:8px}
+    table{width:100%;border-collapse:collapse;font-size:12px} th,td{border:1px solid #000;padding:4px 6px;text-align:left;vertical-align:top}
+    th{background:#ddd} td.n{text-align:right;white-space:nowrap} tr{break-inside:avoid} small{color:#444}
+    td.pronti{background:#ffd000;font-weight:900;font-size:15px} td.scrivi{min-width:70px}
+    .azioni{margin-bottom:10px} .azioni button{padding:10px 18px;font-size:15px;font-weight:700}
+    @media print{.azioni{display:none} *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+  </style></head><body><div class="azioni"><button onclick="window.print()">🖨️ Stampa</button></div>
+  <h1>DDTABILI — pezzi pronti da consegnare · Conto lavoro</h1>
+  <div class="sub">Pronti = prodotto − già consegnato (ordini aperti) · stampato il ${esc(oggi)}</div>
+  ${corpo || '<p>Nessun codice con pezzi pronti da consegnare.</p>'}</body></html>`);
   w.document.close();
   setTimeout(() => { try{ w.focus(); w.print(); }catch(e){} }, 400);
 }
