@@ -52,10 +52,38 @@
     <div style="font-weight:800;margin-top:6px">LIVE Conto lavoro</div>
     <div style="font-size:12px;color:var(--text-dim);margin-top:4px">Monitor d'officina — ordini confermati, avanzamento e immagini per codice (si apre in una pagina a parte)</div>
   </a>
-  <a href="/conto-lavoro/anomalie" class="mon-section" style="display:block;padding:16px;text-decoration:none;color:inherit;border:1px solid #c0392b">
+  <a href="/conto-lavoro/anomalie" class="mon-section" style="display:block;position:relative;padding:16px;text-decoration:none;color:inherit;border:1px solid #c0392b">
+    <span class="pallino" id="pallino-TEMPO" style="display:none" title="Anomalie di tempo/produzione aperte"></span>
     <div style="font-size:26px">⚠️</div>
     <div style="font-weight:800;margin-top:6px">Anomalie</div>
-    <div style="font-size:12px;color:var(--text-dim);margin-top:4px">Segnalate dagli operai (MasterWork) e da Angelo sui codici — da chiudere con "È stato risolto" e nota</div>
+    <div style="font-size:12px;color:var(--text-dim);margin-top:4px">Tempi e produzione: segnalate dagli operai (MasterWork) e da Angelo sui codici — da chiudere con "È stato risolto" e nota</div>
+  </a>
+  <a href="/conto-lavoro/trattative-prezzi" class="mon-section" style="display:block;position:relative;padding:16px;text-decoration:none;color:inherit;border:1px solid #a970ff">
+    <span class="pallino viola" id="pallino-PREZZO" style="display:none" title="Trattative prezzi aperte"></span>
+    <div style="font-size:26px">💶</div>
+    <div style="font-weight:800;margin-top:6px">Trattative prezzi</div>
+    <div style="font-size:12px;color:var(--text-dim);margin-top:4px">Codici con il prezzo da trattare col cliente (anomalie di prezzo) — non compaiono nel LIVE</div>
   </a>
 </div>
+<style>
+  .pallino{position:absolute;top:10px;right:10px;min-width:26px;height:26px;padding:0 7px;border-radius:13px;background:#c0392b;color:#fff;
+    font-weight:900;font-size:14px;line-height:26px;text-align:center;box-shadow:0 0 0 3px rgba(192,57,43,.25)}
+  .pallino.viola{background:#7d3cff;box-shadow:0 0 0 3px rgba(125,60,255,.25)}
+</style>
+<script>
+{% include "conto_lavoro/_anomalie_comuni.js" %}
+// PALLINI con il numero di anomalie aperte (Mauri, 12/12/2026): rosso = tempi/produzione, viola = prezzi
+(async () => {
+  try{
+    const mag = await claJson('/conto-lavoro/api/magazzino');
+    const codici = Array.isArray(mag) ? mag.flatMap(g => g.articoli.map(a => a.codice)) : [];
+    const lista = await claCarica(codici);
+    ['TEMPO', 'PREZZO'].forEach(g => {
+      const n = lista.filter(a => (a.genere || 'TEMPO') === g).length;
+      const el = document.getElementById('pallino-' + g);
+      if(el && n){ el.textContent = n; el.style.display = ''; }
+    });
+  }catch(e){}
+})();
+</script>
 {% endblock %}

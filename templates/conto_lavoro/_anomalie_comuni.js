@@ -75,7 +75,7 @@ function claBadge(codice, grande){
     const n = voci.filter(a => (a.genere || 'TEMPO') === genere).length;
     if(!n) return '';
     const testo = genere === 'TEMPO' ? `⏱ ${n} tempi/produzione` : `💶 ${n} prezzo`;
-    return `<a href="/conto-lavoro/anomalie?codice=${encodeURIComponent(codice)}&genere=${genere}" target="_blank"
+    return `<a href="/conto-lavoro/${genere === 'PREZZO' ? 'trattative-prezzi' : 'anomalie'}?codice=${encodeURIComponent(codice)}&genere=${genere}" target="_blank"
                class="cla-badge ${genere}${grande ? ' grande' : ''}" onclick="event.stopPropagation()"
                title="Anomalie di ${genere === 'TEMPO' ? 'TEMPO (produzione)' : 'PREZZO (col cliente)'} da risolvere: clicca">${testo}</a>`;
   }).join(' ');

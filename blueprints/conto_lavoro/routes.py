@@ -262,7 +262,15 @@ def pagina_anomalie():
     degli operai (tasto sul cellulare in MasterWork) e quelle segnalate da Angelo dal
     pulsante su ogni codice in Magazzino / Riepilogo ordini. ?codice= filtra un codice."""
     return render_template('conto_lavoro/anomalie.html', active='conto_lavoro', schema=versione_schema(),
-                           schema_richiesto=VERSIONE_SCHEMA_ANOMALIE_ANGELO)
+                           schema_richiesto=VERSIONE_SCHEMA_ANOMALIE_ANGELO, modo='TEMPO')
+
+
+@cl_bp.get('/trattative-prezzi')
+def pagina_trattative_prezzi():
+    """TRATTATIVE PREZZI (Mauri, 12/12/2026): le anomalie di PREZZO separate da quelle di tempo/produzione,
+    in una pagina a parte sulla home del Conto lavoro. Stessa pagina delle Anomalie, filtrata sul PREZZO."""
+    return render_template('conto_lavoro/anomalie.html', active='conto_lavoro', schema=versione_schema(),
+                           schema_richiesto=VERSIONE_SCHEMA_ANOMALIE_ANGELO, modo='PREZZO')
 
 
 @cl_bp.get('/magazzino')

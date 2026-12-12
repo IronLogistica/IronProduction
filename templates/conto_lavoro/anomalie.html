@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="page-toolbar">
-  <div class="page-title">⚠️ Conto lavoro — Anomalie</div>
+  <div class="page-title">{% if modo == 'PREZZO' %}💶 Conto lavoro — Trattative prezzi{% else %}⚠️ Conto lavoro — Anomalie{% endif %}</div>
   <a class="btn btn-ghost" href="/conto-lavoro/" style="margin-left:auto">← Conto lavoro</a>
+  {% if modo == 'PREZZO' %}<a class="btn btn-ghost" href="/conto-lavoro/anomalie">⚠️ Anomalie</a>{% else %}<a class="btn btn-ghost" href="/conto-lavoro/trattative-prezzi">💶 Trattative prezzi</a>{% endif %}
   <a class="btn btn-ghost" href="/conto-lavoro/anagrafiche#magazzino">📦 Anagrafica Articoli e Clienti</a>
   <a class="btn btn-ghost" href="/conto-lavoro/ordini">📄 Ordini</a>
   <a class="btn btn-ghost" href="/conto-lavoro/live?capo=1" target="_blank">🔴 LIVE</a>
@@ -14,11 +15,18 @@
 </div>
 {% endif %}
 
+{% if modo == 'PREZZO' %}
 <p style="font-size:12px;color:var(--text-dim);margin:-4px 0 12px">
-  Anomalie dei codici in conto lavoro segnalate da <b>Angelo</b>, di <b>tempo</b> (es. fase registrata 2 ore e invece ne servono 3:
-  compaiono nel LIVE) o di <b>prezzo</b> (si tratta col cliente, non compaiono nel LIVE). Le segnalazioni libere degli operai
-  dal cellulare (es. «è mancata la corrente») restano solo su MasterWork. Si chiudono con <b>✅ È stato risolto</b> e una nota.
+  Codici in conto lavoro con il <b>prezzo da trattare col cliente</b> (es. tempi già ottimizzati ma il prezzo non copre il lavoro).
+  Non compaiono nel LIVE. Si chiudono con <b>✅ È stato risolto</b> e una nota (es. nuovo prezzo concordato).
 </p>
+{% else %}
+<p style="font-size:12px;color:var(--text-dim);margin:-4px 0 12px">
+  Anomalie di <b>tempo / produzione</b> dei codici in conto lavoro, segnalate da <b>Angelo</b> o dagli operai sui tempi
+  (es. fase registrata 2 ore e invece ne servono 3): compaiono nel LIVE. Quelle di <b>prezzo</b> sono in
+  <a href="/conto-lavoro/trattative-prezzi">💶 Trattative prezzi</a>. Si chiudono con <b>✅ È stato risolto</b> e una nota.
+</p>
+{% endif %}
 
 <div class="mon-section" style="padding:12px 14px;margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
   <div><label class="modal-label" style="margin:0">Vista</label>
@@ -78,12 +86,14 @@ function filtra(lista){
     (!cod || a.codici.some(c => c.toUpperCase().includes(cod)) || (a.codice_interno || '').toUpperCase().includes(cod)));
 }
 
-const SEZIONI = [
+const MODO = '{{ modo }}';                       // TEMPO = Anomalie, PREZZO = Trattative prezzi (12/12/2026)
+const SEZIONI_TUTTE = [
   {genere: 'TEMPO', titolo: '⏱ Anomalie di TEMPO / produzione', colore: '#e0a800',
    nota: 'Segnalate da Angelo: tempi e fasi da rivedere — compaiono nel LIVE, sopra la foto del codice.'},
   {genere: 'PREZZO', titolo: '💶 Anomalie di PREZZO', colore: '#a970ff',
    nota: 'Tempi già ottimizzati: si tratta solo col cliente — NON compaiono nel LIVE.'},
 ];
+const SEZIONI = SEZIONI_TUTTE.filter(x => x.genere === MODO);
 // Raggruppate per codice (Mauri, 05/12/2026): una riga per codice, le anomalie si aprono nel popup.
 let GRUPPI = {}, GRUPPO_APERTO = null, RIAPRI = null;
 const chiaveCodice = a => a.codici.join(', ') || ('int. ' + (a.codice_interno || '?'));
@@ -175,6 +185,8 @@ function nuovaAnomalia(){
   const a = ARTICOLI.find(x => x.codice.toUpperCase() === cod);
   if(!a){ showToast('❌ Scegli un codice dall\'elenco'); return; }
   claSegnala({articolo_id: a.articolo_id, codice: a.codice, ordine_id: null, descr: a.descrizione});
+  const tipo = document.querySelector(`.cla-tipo[data-tipo="${MODO}"]`);     // tipo già scelto secondo la pagina
+  if(tipo) tipo.click();
   document.getElementById('nuova-codice').value = '';
 }
 
