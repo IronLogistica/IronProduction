@@ -86,6 +86,26 @@
 </div>
 
 <script>
+// ?codice=XXX → Cruscotto KPI SOLO per quel prodotto (aperto dal popup di MASTER SALESFLOW, 12/12/2026):
+// ogni elenco caricato dalle API viene filtrato sul codice articolo.
+const KPI_SOLO_CODICE = (new URLSearchParams(location.search).get('codice') || '').trim().toUpperCase();
+if(KPI_SOLO_CODICE){
+  const _fetch = window.fetch.bind(window);
+  const stesso = x => x && [x.codice_articolo, x.codice].some(c => String(c || '').trim().toUpperCase() === KPI_SOLO_CODICE);
+  window.fetch = async (...args) => {
+    const r = await _fetch(...args);
+    if(!String(args[0]).startsWith('/api/')) return r;
+    const dati = await r.clone().json().catch(() => null);
+    if(!Array.isArray(dati)) return r;
+    return new Response(JSON.stringify(dati.filter(stesso)), {status: r.status, headers: {'Content-Type': 'application/json'}});
+  };
+  document.addEventListener('DOMContentLoaded', () => {
+    const b = document.createElement('div');
+    b.style.cssText = 'background:#1e6fa5;color:#fff;font-weight:800;padding:10px 14px;border-radius:8px;font-size:15px';
+    b.textContent = '📈 Cruscotto KPI — solo il prodotto ' + KPI_SOLO_CODICE;
+    document.body.prepend(b);
+  });
+}
 const AC_CIANO = '#7EEEEF';
 const AC_ZONE = [['taglio','Taglio'], ['fori','Fori'], ['curvatura','Curvatura'], ['sgola_sati','Sgola/Sati'], ['saldatura','Saldatura']];
 

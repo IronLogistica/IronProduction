@@ -53,6 +53,25 @@ def kpi_embed():
     """
     return render_template('kpi/embed.html')
 
+@kpi_bp.route('/api/salesflow/in-produzione')
+def api_salesflow_in_produzione():
+    """Per MASTER SALESFLOW (Mauri, 12/12/2026): nel popup della riga del preventivo dice se il codice
+    è in produzione — Ordini di Produzione non ancora completati su quel codice articolo."""
+    codice = (request.args.get('codice') or '').strip()
+    if not codice:
+        return jsonify(error='codice obbligatorio'), 400
+    ordini = (OrdineProduzione.query
+              .filter(db.func.upper(OrdineProduzione.codice_articolo) == codice.upper())
+              .filter(~OrdineProduzione.stato.in_(('Tecnicamente completato', 'Chiuso CO')))
+              .order_by(*_ordine_impegno()).all())
+    return jsonify(codice=codice, in_produzione=bool(ordini), ordini=[{
+        'op_codice': o.codice, 'stato': o.stato, 'commessa': o.commessa or '', 'cliente': o.cliente or '',
+        'descrizione': o.descrizione or '', 'qta_pianificata': o.qta_pianificata, 'qta_buona': o.qta_buona,
+        'qta_da_fare': max((o.qta_pianificata or 0) - (o.qta_buona or 0), 0),
+        'data_prevista': o.data_prevista.strftime('%d/%m/%Y') if o.data_prevista else None,
+    } for o in ordini])
+
+
 @kpi_bp.route('/api/kpi')
 def api_kpi():
     return jsonify(calcola_kpi())
