@@ -609,6 +609,14 @@ async function salvaStatoArticolo(id, codice, sel){
 }
 
 let MOSTRA_CHIUSE = false;
+// colonne come il LIVE Conto lavoro (Mauri, 12/12/2026): saldo da produrre giallo, evasa consegnata, pronti da consegnare
+document.head.insertAdjacentHTML('beforeend', `<style>
+  .rp-saldo{display:inline-block;min-width:38px;padding:3px 9px;border-radius:6px;background:#ffd000;color:#000;font-weight:900;text-align:center}
+  .rp-saldo.zero{background:transparent;color:#1a9e5c;border:1px solid #1a9e5c80}
+  .rp-pronti{display:inline-block;min-width:34px;padding:3px 8px;border-radius:6px;font-weight:900;text-align:center;background:#0f3a26;color:#5be39a;border:1px solid #1a9e5c}
+  .rp-pronti.zero{background:transparent;color:#6b8aaa;border-color:#2a4560;font-weight:600}
+  .rp-ddt{display:inline-block;margin-top:3px;padding:1px 6px;border-radius:5px;background:#0f3a26;color:#5be39a;border:1px solid #1a9e5c;font-size:10px;font-weight:900}
+</style>`);
 async function caricaRiepilogo(){
   const box = document.getElementById('riepilogo-box');
   let gruppi;
@@ -644,14 +652,17 @@ async function caricaRiepilogo(){
       </div>
       <div style="padding:10px 14px;overflow-x:auto">
         <table class="mon-table" style="width:100%">
-          <thead><tr><th>Ordine</th><th>Rif. cliente</th><th>Codice</th><th title="Deciso da Angelo: lo vedono gli operai sul cellulare">Stato</th><th>Descrizione</th><th>Ordinata</th><th>Prodotta</th><th>Evasa</th><th>Saldo</th><th>Avanz.</th><th>Anomalie</th></tr></thead>
+          <thead><tr><th>Ordine</th><th>Rif. cliente</th><th>Codice</th><th title="Deciso da Angelo: lo vedono gli operai sul cellulare">Stato</th><th>Descrizione</th><th>Ordinata</th><th>Prodotta</th><th>Saldo da produrre</th><th>Evasa consegnata</th><th>Pronti da consegnare</th><th>Avanz.</th><th>Anomalie</th></tr></thead>
           <tbody>${righe.map(r => `<tr style="${chiusa(r) ? 'opacity:.5' : ''}">
               <td><a href="#" onclick="event.preventDefault();apriOrdine(${r.ordine_id})" title="Apri l'ordine: correggi ordinata, prodotta, evasa"
                      style="color:#7fd3ff;font-weight:800;text-decoration:underline">${esc(r.numero_ordine)}</a>${chiusa(r) ? '<div style="font-size:10px;color:#1a9e5c;font-weight:800">✅ CHIUSA</div>' : ''}${r.sospeso ? '<div style="font-size:10px;color:#e67e22;font-weight:800">⏸ SOSPESO</div>' : ''}</td><td>${esc(r.rif_cliente) || '—'}</td>
               <td>${claCodice(r.codice)}${r.revisione ? `<div style="font-size:10px;color:#e0a800;font-weight:800" title="${esc(r.revisione.nota)}">🔁 DA REVISIONARE</div>` : ''}</td>
               <td>${r.articolo_id ? selectStatoArticolo(r) : ''}</td><td>${esc(r.descrizione)}</td>
-              <td>${r.quantita}</td><td>${r.quantita_prodotta}</td><td>${r.quantita_evasa}</td>
-              <td style="font-weight:800;color:${r.saldo_da_produrre > 0 ? '#e0a800' : '#1a9e5c'}">${r.saldo_da_produrre}</td>
+              <td>${r.quantita}</td><td>${r.quantita_prodotta}</td>
+              <td><span class="rp-saldo ${r.saldo_da_produrre > 0 ? '' : 'zero'}">${r.saldo_da_produrre}</span></td>
+              <td>${r.quantita_evasa}</td>
+              <td>${(() => { const p = Math.round((r.quantita_prodotta - r.quantita_evasa) * 1000) / 1000;
+                  return `<span class="rp-pronti ${p > 0 ? '' : 'zero'}">${p}</span>${p > 0 ? '<div class="rp-ddt">DDTABILE</div>' : ''}`; })()}</td>
               <td>${r.pct}%</td>
               <td style="white-space:nowrap">${claBadge(r.codice)}${claPulsanteSegnala(r.articolo_id, r.codice, r.ordine_id, r.descrizione)}</td>
             </tr>`).join('')}</tbody>
