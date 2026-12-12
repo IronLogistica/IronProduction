@@ -469,10 +469,11 @@ function stampaElenco(){
       .sort((a, b) => a.g.cliente.localeCompare(b.g.cliente) || a.codice.localeCompare(b.codice));
     if(!aperte.length) return '';
     return `<h2>${titolo}</h2><table><thead><tr><th>Cliente</th><th>Codice</th><th>Cod. interno</th><th>Descrizione</th><th>Ordini</th>
-      <th>Ord.</th><th>Prod.</th><th>Saldo da prod.</th><th>Evasa cons.</th><th>Pronti da cons.</th></tr></thead><tbody>${aperte.map(m => `<tr>
+      <th>Ord.</th><th>Prod.</th><th>Saldo da prod.</th><th>Evasa cons.</th><th>Pronti da cons.</th><th>ANCORA DA BOLLARE</th></tr></thead><tbody>${aperte.map(m => `<tr>
         <td>${esc(m.g.cliente)}</td><td><b>${esc(m.codice)}</b>${m.stato_articolo ? ` <b>${esc(m.stato_articolo.testo)}</b>` : ''}</td><td>${esc(codiciInterni[m.codice] || '—')}</td><td>${esc(m.descrizione)}</td>
         <td>${m.parti.map(({o}) => esc(o.numero_ordine)).join(', ')}</td>
-        <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n"><b>${m.saldo_da_produrre}</b></td><td class="n">${m.quantita_evasa}</td><td class="n">${m.disponibile}${m.disponibile > 0 ? ' DDTABILE' : ''}</td></tr>`).join('')}</tbody></table>`;
+        <td class="n">${m.quantita}</td><td class="n">${m.quantita_prodotta}</td><td class="n"><b>${m.saldo_da_produrre}</b></td><td class="n">${m.quantita_evasa}</td><td class="n">${m.disponibile}${m.disponibile > 0 ? ' DDTABILE' : ''}</td>
+        <td class="n bollare">${fmtQ(Math.max(0, m.saldo_da_produrre) + Math.max(0, m.disponibile))}</td></tr>`).join('')}</tbody></table>`;
   };
   const corpo = blocco('🔧 SALDATURA', elencoStampa.SALDATURA) + blocco('⭐ STELLE', elencoStampa.STELLE);
   const w = window.open('', '_blank');
@@ -482,10 +483,11 @@ function stampaElenco(){
     h1{font-size:20px;margin:0 0 2px} .sub{font-size:12px;color:#444;margin-bottom:8px} h2{font-size:16px;margin:14px 0 4px}
     table{width:100%;border-collapse:collapse;font-size:12px} th,td{border:1px solid #000;padding:4px 6px;text-align:left;vertical-align:top}
     th{background:#ddd} td.n{text-align:right;white-space:nowrap} tr{break-inside:avoid}
+    td.bollare{font-weight:900;font-size:14px;background:#ffd000}
     .azioni{margin-bottom:10px} .azioni button{padding:10px 18px;font-size:15px;font-weight:700}
     @media print{.azioni{display:none} *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
   </style></head><body><div class="azioni"><button onclick="window.print()">🖨️ Stampa</button></div>
-  <h1>Codici in produzione — Conto lavoro</h1><div class="sub">Da produrre (saldo > 0, ordini non sospesi) · stampato il ${esc(oggi)}</div>
+  <h1>Codici in produzione — Conto lavoro</h1><div class="sub">Da produrre (saldo > 0, ordini non sospesi) · Ancora da bollare = saldo da produrre + pronti da consegnare (pezzi ancora da consegnare, tra già prodotti e da produrre) · stampato il ${esc(oggi)}</div>
   ${corpo || '<p>Nessun codice da produrre.</p>'}</body></html>`);
   w.document.close();
   setTimeout(() => { try{ w.focus(); w.print(); }catch(e){} }, 400);
