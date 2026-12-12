@@ -194,8 +194,12 @@ class TestAnomalieContoLavoro(unittest.TestCase):
     def test_pagine_si_aprono(self):
         self.app.context_processor(lambda: {'now': '', 'kanban_gruppi': [], 'macchine_monitor': [], 'sidebar_gruppi': []})
         for url in ('/conto-lavoro/anomalie', '/conto-lavoro/anagrafiche', '/conto-lavoro/ordini', '/conto-lavoro/live?capo=1',
-                    '/conto-lavoro/'):
+                    '/conto-lavoro/', '/conto-lavoro/trattative-prezzi'):
             self.assertEqual(self.c.get(url).status_code, 200, url)
+        # Trattative prezzi: solo la sezione PREZZO (Mauri, 12/12/2026)
+        self.assertIn(b"const MODO = 'PREZZO'", self.c.get('/conto-lavoro/trattative-prezzi').data)
+        self.assertIn(b"const MODO = 'TEMPO'", self.c.get('/conto-lavoro/anomalie').data)
+        self.assertIn(b'pallino-PREZZO', self.c.get('/conto-lavoro/').data)
         self.assertEqual(self.c.get('/conto-lavoro/magazzino').status_code, 302)    # uniti
         self.assertEqual(self.c.get('/conto-lavoro/riepilogo').status_code, 302)
 
