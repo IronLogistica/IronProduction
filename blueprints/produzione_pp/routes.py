@@ -1226,6 +1226,17 @@ def api_masterwork_codici_interni():
 _TEMPI_MW_CACHE = {'t': 0, 'dati': None}
 
 
+def _fase_attiva(a):
+    """Fase DISATTIVATA da Angelo in MasterWork (attivo = 0): es. A saldatura tolta perche' l'operaio fa la F
+    (montaggio + saldatura). Non si mostra e non gonfia le ore di fabbisogno (Mauri, 16/12/2026)."""
+    v = a.get('attivo', 1)
+    return not (v is False or str(v).strip().lower() in ('0', 'false', 'no'))
+
+
+def _solo_fasi_attive(dati):
+    return [a for a in dati if isinstance(a, dict) and _fase_attiva(a)] if isinstance(dati, list) else dati
+
+
 def _tempi_mw_dati():
     """Anagrafica articoli di MasterWork (tempo_stimato per fase), in cache 10 minuti. None se non risponde."""
     import time
@@ -1239,7 +1250,7 @@ def _tempi_mw_dati():
         except (requests.exceptions.RequestException, ValueError):
             dati = None
         if isinstance(dati, list):
-            _TEMPI_MW_CACHE.update(t=time.time(), dati=dati)
+            _TEMPI_MW_CACHE.update(t=time.time(), dati=_solo_fasi_attive(dati))
     return _TEMPI_MW_CACHE['dati']
 
 
@@ -1296,7 +1307,7 @@ def api_masterwork_tempi_standard(codice):
         except (requests.exceptions.RequestException, ValueError):
             dati = None
         if isinstance(dati, list):
-            _TEMPI_MW_CACHE.update(t=time.time(), dati=dati)
+            _TEMPI_MW_CACHE.update(t=time.time(), dati=_solo_fasi_attive(dati))
         elif _TEMPI_MW_CACHE['dati'] is None:
             return jsonify(ok=False, error='MasterWork non risponde', fasi=[])
     fasi = []
