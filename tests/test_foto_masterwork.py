@@ -135,3 +135,16 @@ class TestFotoMasterWork(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FaseDisattivataTest(unittest.TestCase):
+    """Fase disattivata da Angelo in MasterWork (attivo=0): fuori dai tempi e dal fabbisogno ore (16/12/2026)."""
+
+    def test_fase_disattivata_non_conta(self):
+        self.assertFalse(pp._fase_attiva({'attivo': 0}))
+        self.assertFalse(pp._fase_attiva({'attivo': '0'}))
+        self.assertTrue(pp._fase_attiva({'attivo': 1}))
+        self.assertTrue(pp._fase_attiva({}))                     # MasterWork vecchio senza il campo: attiva
+        dati = [{'codice_interno': '456', 'fase': 'A', 'tempo_stimato': 15, 'attivo': 0},
+                {'codice_interno': '456', 'fase': 'F', 'tempo_stimato': 10, 'attivo': 1}]
+        self.assertEqual([a['fase'] for a in pp._solo_fasi_attive(dati)], ['F'])
